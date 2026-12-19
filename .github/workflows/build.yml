@@ -1,0 +1,99 @@
+name: Mercato Cloud Build (Android & Windows)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  analyze_and_test:
+    name: Analyze & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  build_android:
+    name: Build Android APK
+    needs: analyze_and_test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android platform runner
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create /tmp/mercato_scaffold --platforms=android --project-name mercato --org com.mercato
+            cp -r /tmp/mercato_scaffold/android ./android
+          fi
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - name: Copy APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk mercato-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mercato-android
+          path: mercato-android.apk
+
+  build_windows:
+    name: Build Windows Desktop
+    needs: analyze_and_test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Windows platform runner
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "windows")) {
+            flutter create "$env:TEMP\mercato_scaffold" --platforms=windows --project-name mercato --org com.mercato
+            Copy-Item -Recurse "$env:TEMP\mercato_scaffold\windows" ".\windows"
+          }
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Zip Windows release
+        shell: pwsh
+        run: Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "mercato-windows.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mercato-windows
+          path: mercato-windows.zip
+
+  publish_release:
+    name: Publish GitHub Release
+    needs: [ build_android, build_windows ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.1.${{ github.run_number }}"
+          gh release create "$TAG" \
+            artifacts/mercato-android/mercato-android.apk \
+            artifacts/mercato-windows/mercato-windows.zip \
+            --repo "${{ github.repository }}" \
+            --title "Mercato $TAG (Phase 1 - Billion Auction)" \
+            --notes "Automated cloud build: Android APK + Windows Desktop ZIP (flutter analyze & flutter test passed)."
