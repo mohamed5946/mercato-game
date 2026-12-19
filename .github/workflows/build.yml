@@ -22,9 +22,28 @@ jobs:
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
 
-  build_android:
-    name: Build Android APK
+  create_release:
+    name: Create Release Draft
     needs: analyze_and_test
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Create GitHub Release
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.1.${{ github.run_number }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          gh release create "$TAG" \
+            --repo "${{ github.repository }}" \
+            --title "Mercato $TAG (Phase 1 - Billion Auction)" \
+            --notes "Automated cloud build: Android APK + Windows Desktop ZIP (flutter analyze & flutter test passed)."
+
+  build_android:
+    name: Build & Upload Android APK
+    needs: create_release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,16 +63,17 @@ jobs:
           fi
       - run: flutter pub get
       - run: flutter build apk --release
-      - name: Copy APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk mercato-android.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mercato-android
-          path: mercato-android.apk
+      - name: Upload APK directly to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk mercato-android.apk
+          gh release upload "${{ needs.create_release.outputs.tag }}" mercato-android.apk \
+            --repo "${{ github.repository }}" --clobber
 
   build_windows:
-    name: Build Windows Desktop
-    needs: analyze_and_test
+    name: Build & Upload Windows Desktop
+    needs: create_release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,30 +90,10 @@ jobs:
           }
       - run: flutter pub get
       - run: flutter build windows --release
-      - name: Zip Windows release
+      - name: Zip & Upload Windows build directly to Release
         shell: pwsh
-        run: Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "mercato-windows.zip" -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mercato-windows
-          path: mercato-windows.zip
-
-  publish_release:
-    name: Publish GitHub Release
-    needs: [ build_android, build_windows ]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-      - name: Create Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v0.1.${{ github.run_number }}"
-          gh release create "$TAG" \
-            artifacts/mercato-android/mercato-android.apk \
-            artifacts/mercato-windows/mercato-windows.zip \
-            --repo "${{ github.repository }}" \
-            --title "Mercato $TAG (Phase 1 - Billion Auction)" \
-            --notes "Automated cloud build: Android APK + Windows Desktop ZIP (flutter analyze & flutter test passed)."
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "mercato-windows.zip" -Force
+          gh release upload "${{ needs.create_release.outputs.tag }}" mercato-windows.zip --repo "${{ github.repository }}" --clobber
