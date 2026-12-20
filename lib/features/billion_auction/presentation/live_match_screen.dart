@@ -43,6 +43,8 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
           final ev = hit.last;
           if (ev.type == MatchEventType.goal ||
               ev.type == MatchEventType.yellowCard ||
+              ev.type == MatchEventType.redCard ||
+              ev.type == MatchEventType.injury ||
               ev.type == MatchEventType.fulltime) {
             _overlayEvent = ev;
             Future<void>.delayed(const Duration(milliseconds: 900), () {
@@ -248,6 +250,8 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
                                 ? 'جوووول!'
                                 : 'هدف للمنافس',
                             MatchEventType.yellowCard => 'بطاقة صفراء',
+                            MatchEventType.redCard => 'بطاقة حمراء!',
+                            MatchEventType.injury => 'إصابة',
                             _ => 'صافرة النهاية',
                           },
                           style: const TextStyle(

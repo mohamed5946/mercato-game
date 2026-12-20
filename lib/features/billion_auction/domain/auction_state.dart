@@ -57,6 +57,14 @@ class AuctionState {
   final AcquiredPlayer? pendingPlayerToPlace;
   final bool playerWonLastRound;
   final int lastRoundPriceM;
+  final int opponentLastRoundPriceM;
+  final int playerBidsThisRound;
+  final int opponentBidsThisRound;
+  final bool playerBankrupt;
+  final bool opponentBankrupt;
+  final bool canSellReservePlayer;
+  final Set<String> protectedPlayerIds;
+  final Set<String> protectedOpponentPlayerIds;
 
   const AuctionState({
     required this.opponentType,
@@ -89,6 +97,14 @@ class AuctionState {
     this.pendingPlayerToPlace,
     this.playerWonLastRound = false,
     this.lastRoundPriceM = 0,
+    this.opponentLastRoundPriceM = 0,
+    this.playerBidsThisRound = 0,
+    this.opponentBidsThisRound = 0,
+    this.playerBankrupt = false,
+    this.opponentBankrupt = false,
+    this.canSellReservePlayer = false,
+    this.protectedPlayerIds = const {},
+    this.protectedOpponentPlayerIds = const {},
   });
 
   RoundKind get roundKind {
@@ -128,6 +144,14 @@ class AuctionState {
     bool clearPendingPlayer = false,
     bool? playerWonLastRound,
     int? lastRoundPriceM,
+    int? opponentLastRoundPriceM,
+    int? playerBidsThisRound,
+    int? opponentBidsThisRound,
+    bool? playerBankrupt,
+    bool? opponentBankrupt,
+    bool? canSellReservePlayer,
+    Set<String>? protectedPlayerIds,
+    Set<String>? protectedOpponentPlayerIds,
   }) {
     return AuctionState(
       opponentType: opponentType,
@@ -162,6 +186,17 @@ class AuctionState {
           clearPendingPlayer ? null : (pendingPlayerToPlace ?? this.pendingPlayerToPlace),
       playerWonLastRound: playerWonLastRound ?? this.playerWonLastRound,
       lastRoundPriceM: lastRoundPriceM ?? this.lastRoundPriceM,
+      opponentLastRoundPriceM:
+          opponentLastRoundPriceM ?? this.opponentLastRoundPriceM,
+      playerBidsThisRound: playerBidsThisRound ?? this.playerBidsThisRound,
+      opponentBidsThisRound:
+          opponentBidsThisRound ?? this.opponentBidsThisRound,
+      playerBankrupt: playerBankrupt ?? this.playerBankrupt,
+      opponentBankrupt: opponentBankrupt ?? this.opponentBankrupt,
+      canSellReservePlayer: canSellReservePlayer ?? this.canSellReservePlayer,
+      protectedPlayerIds: protectedPlayerIds ?? this.protectedPlayerIds,
+      protectedOpponentPlayerIds:
+          protectedOpponentPlayerIds ?? this.protectedOpponentPlayerIds,
     );
   }
 }

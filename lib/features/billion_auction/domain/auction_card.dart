@@ -16,10 +16,10 @@ enum ActionCardType {
   joker,          // POW-05
   wildCard,       // POW-06
   goldenHidden,   // POW-07
-  swapBench,      // POW-08
+  stealProtect,   // POW-08
   hiddenReveal,   // POW-09
   releaseClause,  // POW-10
-  stealProtect,   // POW-11
+  swapBench,      // POW-11
   doubleBid,      // POW-12
   reroll,         // POW-13
   tax,            // POW-14
@@ -118,18 +118,17 @@ class AuctionCard {
           id: 'POW-07',
           type: ActionCardType.goldenHidden,
           titleAr: 'Golden Hidden',
-          descriptionAr: 'يكشف اللاعب المخفي على الطاولة لصاحب الكارت وحده فقط طول ما المزايدة شغالة.',
+          descriptionAr: 'بعد ظهور لاعبك الخفي بدّله بلاعب أقوى في نفس المركز.',
           imageAsset: 'assets/images/cards/POW-07.webp',
-          timing: CardTiming.duringRound,
-          usableInManagerRound: true,
+          timing: CardTiming.afterRound,
         ),
         AuctionCard(
           id: 'POW-08',
-          type: ActionCardType.swapBench,
-          titleAr: 'Swap Bench',
-          descriptionAr: 'بدّل لاعب أساسي مع لاعب احتياطي داخل نفس المجموعة.',
+          type: ActionCardType.stealProtect,
+          titleAr: 'كارت السرقة والحماية',
+          descriptionAr: 'اختار لاعب من الخصم تسرقه والخصم يختار لاعب يحميه (15 ثانية لكل لاعب).',
           imageAsset: 'assets/images/cards/POW-08.webp',
-          timing: CardTiming.afterOrPreSim,
+          timing: CardTiming.beforeSimulation,
         ),
         AuctionCard(
           id: 'POW-09',
@@ -144,18 +143,18 @@ class AuctionCard {
           id: 'POW-10',
           type: ActionCardType.releaseClause,
           titleAr: 'الشرط الجزائي',
-          descriptionAr: 'عرض شراء فوري حسب فئة لاعب المزاد.',
+          descriptionAr: 'عرض شراء فوري حسب فئة لاعب المزاد أثناء دورك.',
           imageAsset: 'assets/images/cards/POW-10.webp',
           timing: CardTiming.duringRound,
           usableInManagerRound: true,
         ),
         AuctionCard(
           id: 'POW-11',
-          type: ActionCardType.stealProtect,
-          titleAr: 'كارت السرقة والحماية',
-          descriptionAr: 'اختار لاعب من الخصم تسرقه والخصم يختار لاعب يحميه.',
+          type: ActionCardType.swapBench,
+          titleAr: 'Swap Bench',
+          descriptionAr: 'بدّل لاعب أساسي أو اتنين باحتياطيين داخل نفس المجموعة.',
           imageAsset: 'assets/images/cards/POW-11.webp',
-          timing: CardTiming.beforeSimulation,
+          timing: CardTiming.afterOrPreSim,
         ),
         AuctionCard(
           id: 'POW-12',
@@ -187,7 +186,7 @@ class AuctionCard {
           id: 'POW-15',
           type: ActionCardType.secretBid,
           titleAr: 'Secret Bid',
-          descriptionAr: 'عرض سري نهائي خلال 15 ثانية؛ الأعلى يكسب.',
+          descriptionAr: 'عرض سري نهائي خلال 15 ثانية (ممكن 0M)؛ الأعلى يكسب والتعادل يعيد الاختيار.',
           imageAsset: 'assets/images/cards/POW-15.webp',
           timing: CardTiming.duringRound,
         ),

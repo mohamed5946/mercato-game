@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mercato_engine/mercato_engine.dart' as eng;
 import '../../../core/models/player_pool_filter.dart';
 import '../../../core/repositories/catalog_repository.dart';
 import '../../../core/repositories/room_repository.dart';
@@ -26,6 +27,8 @@ class BillionSetupScreen extends StatefulWidget {
 class _BillionSetupScreenState extends State<BillionSetupScreen> {
   final List<PlayerPoolFilter> _pools = PlayerPoolFilter.allPools();
   int _selectedPoolIndex = 0;
+  eng.AiDifficulty _difficulty = eng.AiDifficulty.normal;
+  bool _classicBudget = false; // false = 1000M (Billion), true = 100M (Classic)
   bool _loading = false;
 
   Future<void> _startMatch(MatchOpponentType opponentType) async {
@@ -36,7 +39,10 @@ class _BillionSetupScreenState extends State<BillionSetupScreen> {
       final engine = AuctionEngine(
         catalog: catalog,
         poolFilter: _pools[_selectedPoolIndex],
-        aiStrategy: SmartAiBidderStrategy(),
+        aiStrategy: SmartAiBidderStrategy(difficulty: _difficulty),
+        config: _classicBudget
+            ? eng.AuctionConfig.classic
+            : eng.AuctionConfig.billion,
       );
       Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -145,6 +151,45 @@ class _BillionSetupScreenState extends State<BillionSetupScreen> {
                     ),
                   ),
                 ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'صعوبة الخصم (AI) والميزانية',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final entry in const [
+                    (eng.AiDifficulty.easy, 'سهل'),
+                    (eng.AiDifficulty.normal, 'عادي'),
+                    (eng.AiDifficulty.hard, 'صعب'),
+                    (eng.AiDifficulty.legend, 'أسطوري'),
+                  ])
+                    ChoiceChip(
+                      label: Text(entry.$2),
+                      selected: _difficulty == entry.$1,
+                      onSelected: (_) => setState(() => _difficulty = entry.$1),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  ChoiceChip(
+                    label: const Text('مزاد المليار (1000M)'),
+                    selected: !_classicBudget,
+                    onSelected: (_) => setState(() => _classicBudget = false),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: const Text('كلاسيكي (100M)'),
+                    selected: _classicBudget,
+                    onSelected: (_) => setState(() => _classicBudget = true),
+                  ),
+                ],
               ),
               const SizedBox(height: 16),
               const Text(

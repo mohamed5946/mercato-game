@@ -35,7 +35,7 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
     with SingleTickerProviderStateMixin {
   late AuctionState _state;
   int _draftBidM = 1;
-  int _secondsLeft = 15; // Mandatory 15s renewable timer
+  int _secondsLeft = 20; // Mandatory 20s renewable timer (from AuctionConfig)
   Timer? _timer;
   _PlatformStage _platformStage = _PlatformStage.showingFeatured;
   late final AnimationController _spinCtrl;
@@ -53,6 +53,7 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
           ? 'الكمبيوتر'
           : 'اللاعب 2',
     );
+    _secondsLeft = widget.engine.turnSeconds;
     _draftBidM = 1;
   }
 
@@ -65,7 +66,7 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
 
   void _resetTurnTimer() {
     _timer?.cancel();
-    setState(() => _secondsLeft = 15);
+    setState(() => _secondsLeft = widget.engine.turnSeconds);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted || _state.phase != RoundPhase.bidding) {
         t.cancel();
@@ -93,10 +94,9 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
 
   void _adjustBid(int delta) {
     if (!_state.isPlayersTurn) return;
-    final minBid = _state.highestBidderIsPlayer == null
-        ? 1
-        : _state.currentBidM + 1;
-    final maxBid = _state.playerBudgetM.clamp(1, 2000);
+    final minBid = widget.engine.minNextBid();
+    final maxBid = widget.engine.maxPlayerBid();
+    if (maxBid < minBid) return;
     setState(() {
       _draftBidM = (_draftBidM + delta).clamp(minBid, maxBid);
     });
@@ -132,7 +132,7 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
     _applyEngineState(next);
   }
 
-  void _onUseCard(AuctionCard card) {
+  Future<void> _onUseCard(AuctionCard card) async {
     if (card.used) return;
     if (card.type == ActionCardType.legendPlayer) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -143,16 +143,147 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
       );
       return;
     }
+    if (card.type == ActionCardType.secretBid) {
+      await _openSecretBidDialog(card);
+      return;
+    }
+    if (card.type == ActionCardType.releaseClause) {
+      await _openReleaseClauseDialog(card);
+      return;
+    }
     final next = widget.engine.useActionCard(_state, card.id);
+    _applyEngineState(next);
+  }
+
+  Future<void> _openSecretBidDialog(AuctionCard card) async {
+    _timer?.cancel();
+    int offer = 0; // Confirmed rule: 0M allowed
+    int secondsLeft = widget.engine.secretBidSeconds; // 15s
+    Timer? secretTimer;
+
+    final submitted = await showDialog<int>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          secretTimer ??= Timer.periodic(const Duration(seconds: 1), (t) {
+            if (secondsLeft <= 1) {
+              t.cancel();
+              if (Navigator.of(ctx).canPop()) {
+                Navigator.of(ctx).pop(-1); // Timeout = no submission (loses)
+              }
+            } else {
+              setDlgState(() => secondsLeft--);
+            }
+          });
+          return AlertDialog(
+            backgroundColor: MercatoColors.bgCard,
+            title: Text('Secret Bid • $secondsLeft ثانية'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'أرسل عرضك السري النهائي (مسموح 0M، والتعادل يعيد الاختيار):',
+                  style: TextStyle(fontSize: 12, color: MercatoColors.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _stepBtn('-10', () => setDlgState(() => offer = (offer - 10).clamp(0, _state.playerBudgetM))),
+                    _stepBtn('-1', () => setDlgState(() => offer = (offer - 1).clamp(0, _state.playerBudgetM))),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        '${offer}M',
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: MercatoColors.gold,
+                        ),
+                      ),
+                    ),
+                    _stepBtn('+1', () => setDlgState(() => offer = (offer + 1).clamp(0, _state.playerBudgetM))),
+                    _stepBtn('+10', () => setDlgState(() => offer = (offer + 10).clamp(0, _state.playerBudgetM))),
+                  ],
+                ),
+              ],
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () {
+                  secretTimer?.cancel();
+                  Navigator.of(ctx).pop(offer);
+                },
+                child: Text('إرسال ${offer}M'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    secretTimer?.cancel();
+    if (!mounted) return;
+    if (submitted == null || submitted < 0) {
+      _applyEngineState(widget.engine.foldPlayer(_state));
+      return;
+    }
+    final next = widget.engine.useActionCard(
+      _state,
+      card.id,
+      secretBidPlayerM: submitted,
+    );
+    _applyEngineState(next);
+  }
+
+  Future<void> _openReleaseClauseDialog(AuctionCard card) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: MercatoColors.bgCard,
+        title: const Text('الشرط الجزائي (Release Clause)'),
+        content: const Text(
+          'تقبل تشتري لاعب المزاد فورًا بسعر الشرط الجزائي؟ الرفض يستهلك الكارت.',
+          style: TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('رفض'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('قبول وشراء فوري'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (accepted == true) {
+      _applyEngineState(widget.engine.useActionCard(_state, card.id));
+    } else if (accepted == false) {
+      _applyEngineState(
+        widget.engine.consumeCardWithoutEffect(
+          _state,
+          card.id,
+          banner: 'تم رفض الشرط الجزائي واستهلاك الكارت.',
+        ),
+      );
+    }
+  }
+
+  void _onSellReserve() {
+    final next = widget.engine.sellReservePlayer(_state);
     _applyEngineState(next);
   }
 
   void _applyEngineState(AuctionState next) {
     _timer?.cancel();
+    final minBid = widget.engine.minNextBid();
+    final maxBid = widget.engine.maxPlayerBid();
     setState(() {
       _state = next;
-      _draftBidM =
-          (next.currentBidM + 1).clamp(1, next.playerBudgetM.clamp(1, 2000));
+      _draftBidM = maxBid >= minBid ? minBid : maxBid.clamp(0, 2000);
     });
 
     if (next.phase == RoundPhase.roundTransition) {
@@ -614,7 +745,9 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
             children: [
               Expanded(
                 child: _budgetBox(
-                  name: _state.opponentName,
+                  name: _state.opponentBankrupt
+                      ? '${_state.opponentName} • مفلس'
+                      : _state.opponentName,
                   budgetM: _state.opponentBudgetM,
                   accent: MercatoColors.danger,
                 ),
@@ -644,7 +777,9 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
               ),
               Expanded(
                 child: _budgetBox(
-                  name: _state.playerName,
+                  name: _state.playerBankrupt
+                      ? '${_state.playerName} • مفلس'
+                      : _state.playerName,
                   budgetM: _state.playerBudgetM,
                   accent: MercatoColors.pitchBright,
                 ),
@@ -803,7 +938,11 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
 
   /// Bidding controls: +1/+5/+10 and -1/-5/-10 + single-turn Confirm (✓) + Fold.
   Widget _buildBiddingPanel() {
-    final canAct = _state.isPlayersTurn && _state.phase == RoundPhase.bidding;
+    final minBid = widget.engine.minNextBid();
+    final maxBid = widget.engine.maxPlayerBid();
+    final canAct = _state.isPlayersTurn &&
+        _state.phase == RoundPhase.bidding &&
+        maxBid >= minBid;
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 12),
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
@@ -815,6 +954,25 @@ class _AuctionTableScreenState extends State<AuctionTableScreen>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (_state.canSellReservePlayer) ...[
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: MercatoColors.gold,
+                  side: const BorderSide(color: MercatoColors.gold),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                ),
+                onPressed: _onSellReserve,
+                icon: const Icon(Icons.sell_rounded, size: 16),
+                label: const Text(
+                  'بيع لاعب احتياطي (استرداد 50% من سعره)',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [

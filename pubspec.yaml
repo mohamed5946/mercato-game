@@ -12,6 +12,8 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   intl: any
+  mercato_engine:
+    path: packages/mercato_engine
 
 dev_dependencies:
   flutter_test:
@@ -21,6 +23,12 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/data/players.json
+    - assets/data/managers.json
+    - assets/data/clubs.json
+    - assets/data/asset_registry.json
+    - assets/data/assets.json
+    - assets/data/data_report.json
     - assets/data/mercato_catalog.json
     - assets/data/card_layout.json
     - assets/images/auction/

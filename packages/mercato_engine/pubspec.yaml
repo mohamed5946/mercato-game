@@ -1,0 +1,4 @@
+name: mercato_engine
+description: Mercato data models, asset registry, game and auction engines (pure Dart, no UI).
+environment:
+  sdk: ">=3.0.0 <4.0.0"

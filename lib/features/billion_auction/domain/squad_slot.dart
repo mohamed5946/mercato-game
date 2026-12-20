@@ -7,27 +7,37 @@ class AcquiredPlayer {
   final int paidPriceM;
   final int acquiredRound;
   final bool weakenedByBankruptcy;
+  final bool acquiredAsHidden;
+  final int? ratingOverride;
 
   const AcquiredPlayer({
     required this.player,
     required this.paidPriceM,
     required this.acquiredRound,
     this.weakenedByBankruptcy = false,
+    this.acquiredAsHidden = false,
+    this.ratingOverride,
   });
 
-  int get effectiveOvr =>
-      weakenedByBankruptcy ? (player.ovr - 4).clamp(65, 99) : player.ovr;
+  int get effectiveOvr {
+    if (ratingOverride != null) return ratingOverride!.clamp(0, 99);
+    return weakenedByBankruptcy ? (player.ovr - 4).clamp(0, 99) : player.ovr;
+  }
 
   AcquiredPlayer copyWith({
     PlayerItem? player,
     int? paidPriceM,
     bool? weakenedByBankruptcy,
+    bool? acquiredAsHidden,
+    int? ratingOverride,
   }) {
     return AcquiredPlayer(
       player: player ?? this.player,
       paidPriceM: paidPriceM ?? this.paidPriceM,
       acquiredRound: acquiredRound,
       weakenedByBankruptcy: weakenedByBankruptcy ?? this.weakenedByBankruptcy,
+      acquiredAsHidden: acquiredAsHidden ?? this.acquiredAsHidden,
+      ratingOverride: ratingOverride ?? this.ratingOverride,
     );
   }
 }

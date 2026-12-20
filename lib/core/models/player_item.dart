@@ -14,6 +14,7 @@ class PlayerItem {
   final bool isLegend;
   final String league;
   final String flagAsset;
+  final bool isApproved;
 
   const PlayerItem({
     this.id = '',
@@ -29,6 +30,7 @@ class PlayerItem {
     required this.isLegend,
     required this.league,
     this.flagAsset = '',
+    this.isApproved = true,
   });
 
   String get assetPath => id.isNotEmpty

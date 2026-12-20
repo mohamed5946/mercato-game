@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/theme/mercato_theme.dart';
 import '../domain/auction_card.dart';
@@ -44,6 +45,95 @@ class _PreMatchTacticsScreenState extends State<PreMatchTacticsScreen> {
     });
   }
 
+  Future<void> _usePreSimActionCard(AuctionCard card) async {
+    if (card.type == ActionCardType.stealProtect) {
+      await _openStealProtectDialog(card);
+      return;
+    }
+    setState(() {
+      _state = widget.engine.useActionCard(_state, card.id);
+    });
+  }
+
+  Future<void> _openStealProtectDialog(AuctionCard card) async {
+    final oppSlots =
+        _state.opponentSquad.allSlots.where((s) => !s.isEmpty).toList();
+    if (oppSlots.isEmpty) return;
+
+    int secondsLeft = widget.engine.stealProtectSecondsPerPlayer; // 15s per player
+    String selectedOppSlotId = oppSlots.first.id;
+    Timer? dlgTimer;
+
+    final picked = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          dlgTimer ??= Timer.periodic(const Duration(seconds: 1), (t) {
+            if (secondsLeft <= 1) {
+              t.cancel();
+              if (Navigator.of(ctx).canPop()) Navigator.of(ctx).pop(null);
+            } else {
+              setDlgState(() => secondsLeft--);
+            }
+          });
+          return AlertDialog(
+            backgroundColor: MercatoColors.bgCard,
+            title: Text('السرقة والحماية • $secondsLeft ثانية'),
+            content: SizedBox(
+              width: 320,
+              height: 240,
+              child: ListView.builder(
+                itemCount: oppSlots.length,
+                itemBuilder: (_, i) {
+                  final s = oppSlots[i];
+                  final p = s.occupant!.player;
+                  final chosen = s.id == selectedOppSlotId;
+                  return ListTile(
+                    dense: true,
+                    selected: chosen,
+                    selectedTileColor: MercatoColors.gold.withOpacity(0.16),
+                    title: Text('${p.nameEn} (${p.position})'),
+                    subtitle: Text('الباور: ${s.occupant!.effectiveOvr}'),
+                    onTap: () => setDlgState(() => selectedOppSlotId = s.id),
+                  );
+                },
+              ),
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () {
+                  dlgTimer?.cancel();
+                  Navigator.of(ctx).pop(selectedOppSlotId);
+                },
+                child: const Text('تأكيد السرقة'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    dlgTimer?.cancel();
+    if (!mounted) return;
+    if (picked == null) {
+      setState(() {
+        _state = widget.engine.consumeCardWithoutEffect(
+          _state,
+          card.id,
+          banner: 'انتهت الـ 15 ثانية لكارت السرقة والحماية.',
+        );
+      });
+      return;
+    }
+    setState(() {
+      _state = widget.engine.useActionCard(
+        _state,
+        card.id,
+        opponentSlotId: picked,
+      );
+    });
+  }
+
   void _startSimulation() {
     final aiTactic = MatchSimulator.suggestTactic(_state.opponentSquad, _state.playerSquad);
     final result = MatchSimulator.simulate(
@@ -67,6 +157,14 @@ class _PreMatchTacticsScreenState extends State<PreMatchTacticsScreen> {
     final swapCards = _state.playerCards
         .where((c) => c.type == ActionCardType.legendPlayer && !c.used)
         .toList();
+    final preSimActionCards = _state.playerCards
+        .where((c) =>
+            !c.used &&
+            (c.timing == CardTiming.beforeSimulation ||
+                c.timing == CardTiming.afterOrPreSim ||
+                c.timing == CardTiming.duringOrAfterOrPreSim) &&
+            c.type != ActionCardType.legendPlayer)
+        .toList();
 
     final sameLineCandidates = _activeSwapCard?.legendPlayer == null
         ? const []
@@ -80,6 +178,46 @@ class _PreMatchTacticsScreenState extends State<PreMatchTacticsScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
             children: [
+              if (_state.lastEventBanner != null) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: MercatoColors.bgCard,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: MercatoColors.gold.withOpacity(0.5)),
+                  ),
+                  child: Text(
+                    _state.lastEventBanner!,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+              if (preSimActionCards.isNotEmpty) ...[
+                const Text(
+                  'كروت قبل المحاكاة (POW):',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: MercatoColors.gold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: preSimActionCards
+                      .map(
+                        (c) => ActionChip(
+                          avatar: const Icon(Icons.auto_awesome,
+                              size: 16, color: MercatoColors.gold),
+                          label: Text(c.titleAr),
+                          onPressed: () => _usePreSimActionCard(c),
+                        ),
+                      )
+                      .toList(),
+                ),
+                const SizedBox(height: 14),
+              ],
               if (swapCards.isNotEmpty) ...[
                 const Text(
                   'كروت التبديل (اضغط لاختيار اللاعب اللي يتبدل مكانه):',

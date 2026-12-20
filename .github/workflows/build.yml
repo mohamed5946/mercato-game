@@ -2,7 +2,7 @@ name: Mercato Cloud Build (Android & Windows)
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feat/phase4-engine-integration ]
   workflow_dispatch:
 
 permissions:
@@ -18,9 +18,19 @@ jobs:
         with:
           channel: stable
           cache: true
-      - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos
-      - run: flutter test
+      - name: Engine package analyze & tests (76 + 73)
+        working-directory: packages/mercato_engine
+        run: |
+          dart pub get
+          dart analyze
+          dart test/run_tests.dart
+          dart test/phase3_tests.dart
+      - name: Flutter Cold Build analyze & tests
+        run: |
+          flutter clean
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test -r expanded
 
   create_release:
     name: Create Release Draft
@@ -61,8 +71,12 @@ jobs:
             flutter create /tmp/mercato_scaffold --platforms=android --project-name mercato --org com.mercato
             cp -r /tmp/mercato_scaffold/android ./android
           fi
-      - run: flutter pub get
-      - run: flutter build apk --release
+      - name: Cold Build Android Release APK
+        run: |
+          flutter clean
+          flutter pub get
+          flutter build apk --release
+          ls -lh build/app/outputs/flutter-apk/app-release.apk
       - name: Upload APK directly to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

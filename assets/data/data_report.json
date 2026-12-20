@@ -1,0 +1,27 @@
+{
+ "players": 1690,
+ "playersStatus": {
+  "APPROVED": 1675,
+  "REVIEW": 15
+ },
+ "managers": 188,
+ "managersStatus": {
+  "APPROVED": 182,
+  "REVIEW": 6
+ },
+ "clubs": 200,
+ "clubsStatus": {
+  "APPROVED": 199,
+  "REVIEW": 1
+ },
+ "assets": 160,
+ "assetsStatus": {
+  "APPROVED": 144,
+  "REVIEW": 16
+ },
+ "registry": 2238,
+ "duplicatePlayerNames": 189,
+ "playersMissingClub": 1690,
+ "playersReviewPosition": 12,
+ "playersReviewFlag": 8
+}

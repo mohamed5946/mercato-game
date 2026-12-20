@@ -1,11 +1,23 @@
 import 'dart:math';
+import 'package:mercato_engine/mercato_engine.dart' as eng;
 import '../../../core/models/player_item.dart';
+import '../../../core/repositories/mercato_engine_adapter.dart';
 import 'power_calculator.dart';
 import 'squad_slot.dart';
 
 enum MatchTactic { balanced, defensive, attacking, counter }
 
-enum MatchEventType { kickoff, goal, yellowCard, substitution, save, halftime, fulltime }
+enum MatchEventType {
+  kickoff,
+  goal,
+  yellowCard,
+  redCard,
+  injury,
+  substitution,
+  save,
+  halftime,
+  fulltime,
+}
 
 class MatchEvent {
   final int minute;
@@ -32,6 +44,8 @@ class MatchStats {
   final int awayShots;
   final int homeOnTarget;
   final int awayOnTarget;
+  final int homeSaves;
+  final int awaySaves;
   final double homeXg;
   final double awayXg;
   final int homeCorners;
@@ -46,6 +60,8 @@ class MatchStats {
     required this.awayShots,
     required this.homeOnTarget,
     required this.awayOnTarget,
+    this.homeSaves = 0,
+    this.awaySaves = 0,
     required this.homeXg,
     required this.awayXg,
     required this.homeCorners,
@@ -56,6 +72,7 @@ class MatchStats {
 }
 
 class MatchSimulationResult {
+  final int seed;
   final int homeGoals;
   final int awayGoals;
   final TeamPowerReport homePower;
@@ -67,6 +84,7 @@ class MatchSimulationResult {
   final PlayerItem? motm;
 
   const MatchSimulationResult({
+    this.seed = 0,
     required this.homeGoals,
     required this.awayGoals,
     required this.homePower,
@@ -79,7 +97,8 @@ class MatchSimulationResult {
   });
 }
 
-/// SRP: Simulates a complete 90-minute match with tactics, stamina drain, and up to 3 auto-subs.
+/// Facade over `mercato_engine.MatchSimulation` (reproducible seeded Poisson model).
+/// Note: new documented strength model; does not claim to match any original game's simulation.
 class MatchSimulator {
   static String tacticNameAr(MatchTactic t) => switch (t) {
         MatchTactic.balanced => 'متوازن',
@@ -89,8 +108,10 @@ class MatchSimulator {
       };
 
   static MatchTactic suggestTactic(TeamSquad home, TeamSquad away) {
-    final homePace = _avgPace(home.starters.where((s) => s.group == PositionGroup.fwd));
-    final awayDefPace = _avgPace(away.starters.where((s) => s.group == PositionGroup.def));
+    final homePace =
+        _avgPace(home.starters.where((s) => s.group == PositionGroup.fwd));
+    final awayDefPace =
+        _avgPace(away.starters.where((s) => s.group == PositionGroup.def));
     if (homePace > awayDefPace + 4) return MatchTactic.counter;
     final hPwr = PowerCalculator.evaluate(home).finalPwr;
     final aPwr = PowerCalculator.evaluate(away).finalPwr;
@@ -118,9 +139,40 @@ class MatchSimulator {
     required MatchTactic awayTactic,
     int? seed,
   }) {
-    final rng = Random(seed);
+    final effectiveSeed = seed ?? Random().nextInt(1 << 30);
     final homePwr = PowerCalculator.evaluate(home);
     final awayPwr = PowerCalculator.evaluate(away);
+
+    final homeEngSquad = MercatoEngineAdapter.toEngineSquad(home);
+    final awayEngSquad = MercatoEngineAdapter.toEngineSquad(away);
+
+    // Lookup map from SquadPlayer id -> PlayerItem so timeline & MOTM show real names.
+    final byId = <String, PlayerItem>{};
+    for (final s in [...home.allSlots, ...away.allSlots]) {
+      final occ = s.occupant;
+      if (occ != null) {
+        final key = occ.player.id.isNotEmpty ? occ.player.id : occ.player.uuid;
+        byId[key] = occ.player;
+      }
+    }
+
+    // Ensure at least one starter per side so MatchSimulation.simulate never fails on empty squads.
+    if (homeEngSquad.starters.isEmpty) {
+      homeEngSquad.addStarter(
+        const eng.SquadPlayer(id: 'HOME-FALLBACK', position: 'ST', power: 75),
+      );
+    }
+    if (awayEngSquad.starters.isEmpty) {
+      awayEngSquad.addStarter(
+        const eng.SquadPlayer(id: 'AWAY-FALLBACK', position: 'ST', power: 75),
+      );
+    }
+
+    final engResult = eng.MatchSimulation.simulate(
+      homeEngSquad,
+      awayEngSquad,
+      seed: effectiveSeed,
+    );
 
     final events = <MatchEvent>[
       const MatchEvent(
@@ -132,210 +184,123 @@ class MatchSimulator {
       ),
     ];
 
-    final homeStarters = home.starters
-        .where((s) => s.occupant != null)
-        .map((s) => s.occupant!.player)
-        .toList();
-    final awayStarters = away.starters
-        .where((s) => s.occupant != null)
-        .map((s) => s.occupant!.player)
-        .toList();
-    final homeBench = home.bench
-        .where((s) => s.occupant != null)
-        .map((s) => s.occupant!.player)
-        .toList();
-    final awayBench = away.bench
-        .where((s) => s.occupant != null)
-        .map((s) => s.occupant!.player)
-        .toList();
+    var halftimeAdded = false;
+    var runningHome = 0;
+    var runningAway = 0;
 
-    final homeAttMod = switch (homeTactic) {
-      MatchTactic.attacking => 1.14,
-      MatchTactic.counter => 1.08,
-      MatchTactic.defensive => 0.86,
-      MatchTactic.balanced => 1.0,
-    };
-    final awayAttMod = switch (awayTactic) {
-      MatchTactic.attacking => 1.14,
-      MatchTactic.counter => 1.08,
-      MatchTactic.defensive => 0.86,
-      MatchTactic.balanced => 1.0,
-    };
-
-    final homeGoalProb =
-        ((homePwr.finalPwr / (homePwr.finalPwr + awayPwr.finalPwr)) * 0.042 * homeAttMod)
-            .clamp(0.012, 0.055);
-    final awayGoalProb =
-        ((awayPwr.finalPwr / (homePwr.finalPwr + awayPwr.finalPwr)) * 0.042 * awayAttMod)
-            .clamp(0.012, 0.055);
-
-    var homeGoals = 0;
-    var awayGoals = 0;
-    var homeSubs = 0;
-    var awaySubs = 0;
-    var homeShots = 4;
-    var awayShots = 4;
-    var homeOnTarget = 2;
-    var awayOnTarget = 2;
-    var homeFouls = 3 + rng.nextInt(6);
-    var awayFouls = 3 + rng.nextInt(6);
-    final goalCounts = <String, int>{};
-    PlayerItem? topScorer;
-
-    PlayerItem pickPlayer(List<PlayerItem> list, {bool preferAttacker = false}) {
-      if (list.isEmpty) {
-        return const PlayerItem(
-          uuid: 'fallback',
-          nameAr: 'لاعب',
-          nameEn: 'Player',
-          position: 'ST',
-          group: PositionGroup.fwd,
-          ovr: 80,
-          pace: 80,
-          isLegend: false,
-          league: 'other',
-        );
-      }
-      if (preferAttacker) {
-        final fwds = list
-            .where((p) => p.group == PositionGroup.fwd || p.group == PositionGroup.mid)
-            .toList();
-        if (fwds.isNotEmpty) return fwds[rng.nextInt(fwds.length)];
-      }
-      return list[rng.nextInt(list.length)];
-    }
-
-    for (var min = 1; min <= 90; min++) {
-      if (min == 45) {
+    for (final e in engResult.events) {
+      if (!halftimeAdded && e.minute > 45) {
+        halftimeAdded = true;
         events.add(MatchEvent(
           minute: 45,
           type: MatchEventType.halftime,
           isHomeTeam: true,
           primaryPlayer: '',
-          descriptionAr: 'انتهى الشوط الأول $homeGoals - $awayGoals.',
+          descriptionAr: 'انتهى الشوط الأول $runningHome - $runningAway.',
         ));
       }
+      final isHome = e.team == 'home';
+      final primary = byId[e.playerId]?.nameEn ?? e.playerId;
+      final secondary =
+          e.assistId != null ? (byId[e.assistId!]?.nameEn ?? e.assistId) : null;
 
-      // Automatic substitutions at minutes 60, 70, 80 (max 3 per team)
-      if ((min == 60 || min == 70 || min == 80)) {
-        if (homeSubs < 3 && homeBench.isNotEmpty && homeStarters.isNotEmpty) {
-          final subIn = homeBench.removeAt(0);
-          final outIdx = rng.nextInt(homeStarters.length);
-          final subOut = homeStarters[outIdx];
-          homeStarters[outIdx] = subIn;
-          homeSubs++;
+      switch (e.type) {
+        case eng.MatchEventType.goal:
+          if (isHome) {
+            runningHome++;
+          } else {
+            runningAway++;
+          }
+          final assistText =
+              secondary != null ? ' بصناعة $secondary' : '';
           events.add(MatchEvent(
-            minute: min,
-            type: MatchEventType.substitution,
-            isHomeTeam: true,
-            primaryPlayer: subIn.nameEn,
-            secondaryPlayer: subOut.nameEn,
-            descriptionAr: 'تبديل لفريقك: دخول ${subIn.nameEn} بدلاً من ${subOut.nameEn}.',
+            minute: e.minute,
+            type: MatchEventType.goal,
+            isHomeTeam: isHome,
+            primaryPlayer: primary,
+            secondaryPlayer: secondary,
+            descriptionAr:
+                'هدف ${isHome ? 'لفريقك' : 'للخصم'} عن طريق $primary ($runningHome - $runningAway)$assistText.',
           ));
-        }
-        if (awaySubs < 3 && awayBench.isNotEmpty && awayStarters.isNotEmpty) {
-          final subIn = awayBench.removeAt(0);
-          final outIdx = rng.nextInt(awayStarters.length);
-          final subOut = awayStarters[outIdx];
-          awayStarters[outIdx] = subIn;
-          awaySubs++;
+          break;
+        case eng.MatchEventType.yellowCard:
           events.add(MatchEvent(
-            minute: min,
-            type: MatchEventType.substitution,
-            isHomeTeam: false,
-            primaryPlayer: subIn.nameEn,
-            secondaryPlayer: subOut.nameEn,
-            descriptionAr: 'تبديل للخصم: دخول ${subIn.nameEn} بدلاً من ${subOut.nameEn}.',
+            minute: e.minute,
+            type: MatchEventType.yellowCard,
+            isHomeTeam: isHome,
+            primaryPlayer: primary,
+            descriptionAr: 'بطاقة صفراء لـ $primary في الدقيقة ${e.minute}.',
           ));
-        }
+          break;
+        case eng.MatchEventType.redCard:
+          events.add(MatchEvent(
+            minute: e.minute,
+            type: MatchEventType.redCard,
+            isHomeTeam: isHome,
+            primaryPlayer: primary,
+            descriptionAr: 'بطاقة حمراء لـ $primary في الدقيقة ${e.minute}!',
+          ));
+          break;
+        case eng.MatchEventType.injury:
+          events.add(MatchEvent(
+            minute: e.minute,
+            type: MatchEventType.injury,
+            isHomeTeam: isHome,
+            primaryPlayer: primary,
+            descriptionAr: 'إصابة لـ $primary في الدقيقة ${e.minute}.',
+          ));
+          break;
       }
+    }
 
-      final roll = rng.nextDouble();
-      if (roll < homeGoalProb && homeGoals < 6) {
-        homeGoals++;
-        homeShots += 2;
-        homeOnTarget++;
-        final scorer = pickPlayer(homeStarters, preferAttacker: true);
-        final assister = pickPlayer(homeStarters, preferAttacker: true);
-        goalCounts[scorer.uuid] = (goalCounts[scorer.uuid] ?? 0) + 1;
-        topScorer ??= scorer;
-        if ((goalCounts[scorer.uuid] ?? 0) >= (goalCounts[topScorer.uuid] ?? 0)) {
-          topScorer = scorer;
-        }
-        events.add(MatchEvent(
-          minute: min,
-          type: MatchEventType.goal,
-          isHomeTeam: true,
-          primaryPlayer: scorer.nameEn,
-          secondaryPlayer: assister.nameEn,
-          descriptionAr:
-              'هدف لفريقك عن طريق ${scorer.nameEn} ($homeGoals - $awayGoals) بصناعة ${assister.nameEn}.',
-        ));
-      } else if (roll < homeGoalProb + awayGoalProb && awayGoals < 6) {
-        awayGoals++;
-        awayShots += 2;
-        awayOnTarget++;
-        final scorer = pickPlayer(awayStarters, preferAttacker: true);
-        final assister = pickPlayer(awayStarters, preferAttacker: true);
-        events.add(MatchEvent(
-          minute: min,
-          type: MatchEventType.goal,
-          isHomeTeam: false,
-          primaryPlayer: scorer.nameEn,
-          secondaryPlayer: assister.nameEn,
-          descriptionAr:
-              'هدف للخصم عن طريق ${scorer.nameEn} ($homeGoals - $awayGoals) بصناعة ${assister.nameEn}.',
-        ));
-      } else if (roll > 0.965) {
-        final isHome = rng.nextBool();
-        final p = pickPlayer(isHome ? homeStarters : awayStarters);
-        if (isHome) {
-          homeFouls++;
-        } else {
-          awayFouls++;
-        }
-        events.add(MatchEvent(
-          minute: min,
-          type: MatchEventType.yellowCard,
-          isHomeTeam: isHome,
-          primaryPlayer: p.nameEn,
-          descriptionAr: 'بطاقة صفراء لـ ${p.nameEn} في الدقيقة $min.',
-        ));
-      }
+    if (!halftimeAdded) {
+      events.add(MatchEvent(
+        minute: 45,
+        type: MatchEventType.halftime,
+        isHomeTeam: true,
+        primaryPlayer: '',
+        descriptionAr: 'انتهى الشوط الأول $runningHome - $runningAway.',
+      ));
     }
 
     events.add(MatchEvent(
       minute: 90,
       type: MatchEventType.fulltime,
-      isHomeTeam: homeGoals >= awayGoals,
+      isHomeTeam: engResult.home.goals >= engResult.away.goals,
       primaryPlayer: '',
-      descriptionAr: 'نهاية المباراة: $homeGoals - $awayGoals.',
+      descriptionAr:
+          'نهاية المباراة: ${engResult.home.goals} - ${engResult.away.goals}.',
     ));
 
-    final pwrRatio = homePwr.finalPwr / (homePwr.finalPwr + awayPwr.finalPwr);
-    final homePoss = (pwrRatio * 100).round().clamp(35, 65);
+    final homePoss = (engResult.home.possession * 100).round().clamp(1, 99);
     final awayPoss = 100 - homePoss;
+    final rng = Random(effectiveSeed ^ 0x5A5A);
 
     final stats = MatchStats(
       homePossession: homePoss,
       awayPossession: awayPoss,
-      homeShots: homeShots + rng.nextInt(5),
-      awayShots: awayShots + rng.nextInt(5),
-      homeOnTarget: homeOnTarget + rng.nextInt(3),
-      awayOnTarget: awayOnTarget + rng.nextInt(3),
-      homeXg: double.parse((homeGoals * 0.62 + 0.35 + rng.nextDouble() * 0.4).toStringAsFixed(2)),
-      awayXg: double.parse((awayGoals * 0.62 + 0.35 + rng.nextDouble() * 0.4).toStringAsFixed(2)),
+      homeShots: engResult.home.shots,
+      awayShots: engResult.away.shots,
+      homeOnTarget: engResult.home.shotsOnTarget,
+      awayOnTarget: engResult.away.shotsOnTarget,
+      homeSaves: engResult.home.saves,
+      awaySaves: engResult.away.saves,
+      homeXg: double.parse(engResult.home.expectedGoals.toStringAsFixed(2)),
+      awayXg: double.parse(engResult.away.expectedGoals.toStringAsFixed(2)),
       homeCorners: 1 + rng.nextInt(6),
       awayCorners: 1 + rng.nextInt(6),
-      homeFouls: homeFouls,
-      awayFouls: awayFouls,
+      homeFouls: engResult.home.yellowCards * 3 + rng.nextInt(5),
+      awayFouls: engResult.away.yellowCards * 3 + rng.nextInt(5),
     );
 
-    final motm = topScorer ?? (homeStarters.isNotEmpty ? homeStarters.first : null);
+    final motmSlots = home.starters.where((s) => s.occupant != null).toList();
+    final motm = byId[engResult.manOfTheMatchId] ??
+        (motmSlots.isNotEmpty ? motmSlots.first.occupant!.player : null);
 
     return MatchSimulationResult(
-      homeGoals: homeGoals,
-      awayGoals: awayGoals,
+      seed: effectiveSeed,
+      homeGoals: engResult.home.goals,
+      awayGoals: engResult.away.goals,
       homePower: homePwr,
       awayPower: awayPwr,
       homeTactic: homeTactic,
