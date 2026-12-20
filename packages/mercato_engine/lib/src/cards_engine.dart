@@ -636,7 +636,7 @@ class CardsEngine {
     }
     final selfWins = theirs == null || (mine != null && mine > theirs);
     final winner = selfWins ? ctx.self : ctx.opponent;
-    final price = selfWins ? (mine ?? 0) : (theirs ?? 0);
+    final price = selfWins ? (mine ?? 0) : theirs;
     _settle(ctx, winner, price, price ~/ 2);
     return CardResult(
         'POW-15',
