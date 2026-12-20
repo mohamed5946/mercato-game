@@ -9,7 +9,7 @@ enum MatchOpponentType { ai, passAndPlay, online }
 enum RoundPhase {
   introCards,
   bidding,
-  revealHidden,
+  roundTransition, // 5-step single-platform animation on AUC-PLATFORM
   placePlayer,
   preMatchCardsAndTactics,
   simulating,
@@ -18,11 +18,14 @@ enum RoundPhase {
 
 enum RoundKind { player, manager, club }
 
+enum AuctioneerPose { idle, point, raise, strike }
+
 class AuctionState {
   final MatchOpponentType opponentType;
   final String playerName;
   final String opponentName;
   final int round; // 1..20
+  final String roundTargetLabel; // e.g. 'GK', 'LB', 'هجوم (بديل)', 'المدرب', 'النادي'
   final RoundPhase phase;
   final int playerBudgetM;
   final int opponentBudgetM;
@@ -41,12 +44,16 @@ class AuctionState {
 
   // Current bidding state
   final int currentBidM;
-  final bool? highestBidderIsPlayer; // null before first bid
+  final bool? highestBidderIsPlayer;
   final bool isPlayersTurn;
   final bool hiddenRevealedToPlayer;
+  final bool playerHandsBidding;
+  final bool opponentBiddingPose;
+  final AuctioneerPose auctioneerPose;
+  final String auctioneerSpeech;
   final String? lastEventBanner;
 
-  // Pending placement after round resolves
+  // Pending placement after 5-step transition animation
   final AcquiredPlayer? pendingPlayerToPlace;
   final bool playerWonLastRound;
   final int lastRoundPriceM;
@@ -56,6 +63,7 @@ class AuctionState {
     required this.playerName,
     required this.opponentName,
     required this.round,
+    required this.roundTargetLabel,
     required this.phase,
     required this.playerBudgetM,
     required this.opponentBudgetM,
@@ -73,6 +81,10 @@ class AuctionState {
     this.highestBidderIsPlayer,
     this.isPlayersTurn = true,
     this.hiddenRevealedToPlayer = false,
+    this.playerHandsBidding = false,
+    this.opponentBiddingPose = false,
+    this.auctioneerPose = AuctioneerPose.idle,
+    this.auctioneerSpeech = 'مين يفتح المزاد؟',
     this.lastEventBanner,
     this.pendingPlayerToPlace,
     this.playerWonLastRound = false,
@@ -87,6 +99,7 @@ class AuctionState {
 
   AuctionState copyWith({
     int? round,
+    String? roundTargetLabel,
     RoundPhase? phase,
     int? playerBudgetM,
     int? opponentBudgetM,
@@ -105,6 +118,10 @@ class AuctionState {
     bool clearHighestBidder = false,
     bool? isPlayersTurn,
     bool? hiddenRevealedToPlayer,
+    bool? playerHandsBidding,
+    bool? opponentBiddingPose,
+    AuctioneerPose? auctioneerPose,
+    String? auctioneerSpeech,
     String? lastEventBanner,
     bool clearBanner = false,
     AcquiredPlayer? pendingPlayerToPlace,
@@ -117,6 +134,7 @@ class AuctionState {
       playerName: playerName,
       opponentName: opponentName,
       round: round ?? this.round,
+      roundTargetLabel: roundTargetLabel ?? this.roundTargetLabel,
       phase: phase ?? this.phase,
       playerBudgetM: playerBudgetM ?? this.playerBudgetM,
       opponentBudgetM: opponentBudgetM ?? this.opponentBudgetM,
@@ -135,6 +153,10 @@ class AuctionState {
           clearHighestBidder ? null : (highestBidderIsPlayer ?? this.highestBidderIsPlayer),
       isPlayersTurn: isPlayersTurn ?? this.isPlayersTurn,
       hiddenRevealedToPlayer: hiddenRevealedToPlayer ?? this.hiddenRevealedToPlayer,
+      playerHandsBidding: playerHandsBidding ?? this.playerHandsBidding,
+      opponentBiddingPose: opponentBiddingPose ?? this.opponentBiddingPose,
+      auctioneerPose: auctioneerPose ?? this.auctioneerPose,
+      auctioneerSpeech: auctioneerSpeech ?? this.auctioneerSpeech,
       lastEventBanner: clearBanner ? null : (lastEventBanner ?? this.lastEventBanner),
       pendingPlayerToPlace:
           clearPendingPlayer ? null : (pendingPlayerToPlace ?? this.pendingPlayerToPlace),

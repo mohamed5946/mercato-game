@@ -9,31 +9,31 @@ enum CardTiming {
 }
 
 enum ActionCardType {
-  doubleBid,
-  sabotage,
-  discount,
-  budgetRefund,
-  goldenHidden,
-  tax,
-  wildCard,
-  releaseClause,
-  budget100m,
-  freeze,
-  swapBench,
-  joker,
-  stealProtect,
-  hiddenReveal,
-  reroll,
-  secretBid,
-  legendPlayer,
+  budgetRefund,   // POW-01
+  freeze,         // POW-02
+  budget100m,     // POW-03
+  discount,       // POW-04
+  joker,          // POW-05
+  wildCard,       // POW-06
+  goldenHidden,   // POW-07
+  swapBench,      // POW-08
+  hiddenReveal,   // POW-09
+  releaseClause,  // POW-10
+  stealProtect,   // POW-11
+  doubleBid,      // POW-12
+  reroll,         // POW-13
+  tax,            // POW-14
+  secretBid,      // POW-15
+  sabotage,       // POW-16
+  legendPlayer,   // 2 swap player cards dealt per side
 }
 
 class AuctionCard {
-  final String id;
+  final String id; // POW-01..POW-16 or legend_<playerId>
   final ActionCardType type;
   final String titleAr;
   final String descriptionAr;
-  final String? assetName;
+  final String? imageAsset;
   final CardTiming timing;
   final bool usableInManagerRound;
   final PlayerItem? legendPlayer;
@@ -44,7 +44,7 @@ class AuctionCard {
     required this.type,
     required this.titleAr,
     required this.descriptionAr,
-    this.assetName,
+    this.imageAsset,
     required this.timing,
     this.usableInManagerRound = false,
     this.legendPlayer,
@@ -56,147 +56,148 @@ class AuctionCard {
         type: type,
         titleAr: titleAr,
         descriptionAr: descriptionAr,
-        assetName: assetName,
+        imageAsset: imageAsset,
         timing: timing,
         usableInManagerRound: usableInManagerRound,
         legendPlayer: legendPlayer,
         used: true,
       );
 
+  /// All 16 Mercato action cards mapped 1-to-1 to POW-01..POW-16 (no OVR or stars on action cards).
   static List<AuctionCard> allActionTemplates() => const [
         AuctionCard(
-          id: 'double_bid',
-          type: ActionCardType.doubleBid,
-          titleAr: 'Double Bid',
-          descriptionAr: 'ضاعف السعر الحالي للاعب الخصم من الجولة دي.',
-          assetName: 'double_bid',
-          timing: CardTiming.afterRound,
-        ),
-        AuctionCard(
-          id: 'sabotage',
-          type: ActionCardType.sabotage,
-          titleAr: 'Sabotage',
-          descriptionAr: 'غيّر أحدث لاعب للخصم بلاعب أضعف في نفس المركز بفرق 4-8 نقاط.',
-          assetName: 'sabotage',
-          timing: CardTiming.afterRound,
-        ),
-        AuctionCard(
-          id: 'discount',
-          type: ActionCardType.discount,
-          titleAr: 'Discount',
-          descriptionAr: 'لف العجلة لاسترداد من 10% إلى 100% من السعر الحالي للاعبك.',
-          assetName: 'discount',
-          timing: CardTiming.afterRound,
-          usableInManagerRound: true,
-        ),
-        AuctionCard(
-          id: 'budget_refund',
+          id: 'POW-01',
           type: ActionCardType.budgetRefund,
           titleAr: 'Budget Refund',
           descriptionAr: 'استرد 50% من السعر الحالي للاعبك من الجولة دي.',
-          assetName: 'budget_refund',
+          imageAsset: 'assets/images/cards/POW-01.webp',
           timing: CardTiming.afterRound,
         ),
         AuctionCard(
-          id: 'golden_hidden',
-          type: ActionCardType.goldenHidden,
-          titleAr: 'Golden Hidden',
-          descriptionAr: 'بعد ظهور لاعبك الخفي، بدّله بلاعب أقوى من باقي لاعبي الجولة.',
-          assetName: 'golden_hidden',
-          timing: CardTiming.afterRound,
-          usableInManagerRound: true,
-        ),
-        AuctionCard(
-          id: 'tax',
-          type: ActionCardType.tax,
-          titleAr: 'Tax',
-          descriptionAr: 'لف العجلة لإضافة من 10% إلى 100% على السعر الحالي للاعب الخصم.',
-          assetName: 'tax',
-          timing: CardTiming.afterRound,
-          usableInManagerRound: true,
-        ),
-        AuctionCard(
-          id: 'wild_card',
-          type: ActionCardType.wildCard,
-          titleAr: 'Wild Card',
-          descriptionAr: 'ادفع 50 مليون لتبديل لاعب عندك بلاعب أقوى في نفس المركز بفرق 4-8 نقاط.',
-          assetName: 'wild_card',
-          timing: CardTiming.beforeSimulation,
-        ),
-        AuctionCard(
-          id: 'release_clause',
-          type: ActionCardType.releaseClause,
-          titleAr: 'الشرط الجزائي',
-          descriptionAr: 'احصل على عرض شراء فوري حسب فئة لاعب المزاد.',
-          assetName: 'release_clause',
-          timing: CardTiming.duringRound,
-          usableInManagerRound: true,
-        ),
-        AuctionCard(
-          id: 'budget_100m',
-          type: ActionCardType.budget100m,
-          titleAr: 'Budget 100M',
-          descriptionAr: 'زود ميزانيتك 100 مليون، حتى لو هتزيد عن مليار.',
-          assetName: 'budget_100m',
-          timing: CardTiming.duringOrAfterOrPreSim,
-        ),
-        AuctionCard(
-          id: 'freeze',
+          id: 'POW-02',
           type: ActionCardType.freeze,
           titleAr: 'Freeze',
           descriptionAr: 'أنهِ المزايدة واكسب لاعب المزاد بآخر سعر.',
-          assetName: 'freeze',
+          imageAsset: 'assets/images/cards/POW-02.webp',
           timing: CardTiming.duringRound,
         ),
         AuctionCard(
-          id: 'swap_bench',
-          type: ActionCardType.swapBench,
-          titleAr: 'Swap Bench',
-          descriptionAr: 'بدّل لاعب أساسي مع لاعب احتياطي داخل نفس المجموعة.',
-          assetName: 'swap_bench',
-          timing: CardTiming.afterOrPreSim,
+          id: 'POW-03',
+          type: ActionCardType.budget100m,
+          titleAr: 'Budget 100M',
+          descriptionAr: 'زود ميزانيتك 100 مليون، حتى لو هتزيد عن مليار.',
+          imageAsset: 'assets/images/cards/POW-03.webp',
+          timing: CardTiming.duringOrAfterOrPreSim,
         ),
         AuctionCard(
-          id: 'joker',
+          id: 'POW-04',
+          type: ActionCardType.discount,
+          titleAr: 'Discount',
+          descriptionAr: 'لف العجلة لاسترداد من 10% إلى 100% من السعر الحالي للاعبك.',
+          imageAsset: 'assets/images/cards/POW-04.webp',
+          timing: CardTiming.afterRound,
+          usableInManagerRound: true,
+        ),
+        AuctionCard(
+          id: 'POW-05',
           type: ActionCardType.joker,
           titleAr: 'Joker',
           descriptionAr: 'انسخ لاعب من فريق الخصم بدل لاعب عندك في نفس المركز.',
-          assetName: 'joker',
+          imageAsset: 'assets/images/cards/POW-05.webp',
           timing: CardTiming.afterOrPreSim,
         ),
         AuctionCard(
-          id: 'steal_protect',
-          type: ActionCardType.stealProtect,
-          titleAr: 'كارت السرقة والحماية',
-          descriptionAr: 'اختار لاعب من الخصم تسرقه والخصم يختار لاعب يحميه.',
-          assetName: 'steal_protect',
+          id: 'POW-06',
+          type: ActionCardType.wildCard,
+          titleAr: 'Wild Card',
+          descriptionAr: 'ادفع 50 مليون لتبديل لاعب عندك بلاعب أقوى في نفس المركز بفرق 4-8 نقاط.',
+          imageAsset: 'assets/images/cards/POW-06.webp',
           timing: CardTiming.beforeSimulation,
         ),
         AuctionCard(
-          id: 'hidden_reveal',
+          id: 'POW-07',
+          type: ActionCardType.goldenHidden,
+          titleAr: 'Golden Hidden',
+          descriptionAr: 'يكشف اللاعب المخفي على الطاولة لصاحب الكارت وحده فقط طول ما المزايدة شغالة.',
+          imageAsset: 'assets/images/cards/POW-07.webp',
+          timing: CardTiming.duringRound,
+          usableInManagerRound: true,
+        ),
+        AuctionCard(
+          id: 'POW-08',
+          type: ActionCardType.swapBench,
+          titleAr: 'Swap Bench',
+          descriptionAr: 'بدّل لاعب أساسي مع لاعب احتياطي داخل نفس المجموعة.',
+          imageAsset: 'assets/images/cards/POW-08.webp',
+          timing: CardTiming.afterOrPreSim,
+        ),
+        AuctionCard(
+          id: 'POW-09',
           type: ActionCardType.hiddenReveal,
           titleAr: 'Hidden Reveal',
           descriptionAr: 'شوف كارت اللاعب الخفي كامل لوحدك طول باقي الجولة.',
-          assetName: 'hidden_reveal',
+          imageAsset: 'assets/images/cards/POW-09.webp',
           timing: CardTiming.duringRound,
           usableInManagerRound: true,
         ),
         AuctionCard(
-          id: 'reroll',
+          id: 'POW-10',
+          type: ActionCardType.releaseClause,
+          titleAr: 'الشرط الجزائي',
+          descriptionAr: 'عرض شراء فوري حسب فئة لاعب المزاد.',
+          imageAsset: 'assets/images/cards/POW-10.webp',
+          timing: CardTiming.duringRound,
+          usableInManagerRound: true,
+        ),
+        AuctionCard(
+          id: 'POW-11',
+          type: ActionCardType.stealProtect,
+          titleAr: 'كارت السرقة والحماية',
+          descriptionAr: 'اختار لاعب من الخصم تسرقه والخصم يختار لاعب يحميه.',
+          imageAsset: 'assets/images/cards/POW-11.webp',
+          timing: CardTiming.beforeSimulation,
+        ),
+        AuctionCard(
+          id: 'POW-12',
+          type: ActionCardType.doubleBid,
+          titleAr: 'Double Bid',
+          descriptionAr: 'ضاعف السعر الحالي للاعب الخصم من الجولة دي.',
+          imageAsset: 'assets/images/cards/POW-12.webp',
+          timing: CardTiming.afterRound,
+        ),
+        AuctionCard(
+          id: 'POW-13',
           type: ActionCardType.reroll,
           titleAr: 'Reroll',
           descriptionAr: 'غيّر لاعب المزاد بلاعب أقوى في نفس المركز وتبدأ المزايدة من جديد.',
-          assetName: 'reroll',
+          imageAsset: 'assets/images/cards/POW-13.webp',
           timing: CardTiming.duringRound,
           usableInManagerRound: true,
         ),
         AuctionCard(
-          id: 'secret_bid',
+          id: 'POW-14',
+          type: ActionCardType.tax,
+          titleAr: 'Tax',
+          descriptionAr: 'لف العجلة لإضافة من 10% إلى 100% على السعر الحالي للاعب الخصم.',
+          imageAsset: 'assets/images/cards/POW-14.webp',
+          timing: CardTiming.afterRound,
+          usableInManagerRound: true,
+        ),
+        AuctionCard(
+          id: 'POW-15',
           type: ActionCardType.secretBid,
           titleAr: 'Secret Bid',
           descriptionAr: 'عرض سري نهائي خلال 15 ثانية؛ الأعلى يكسب.',
-          assetName: 'secret_bid',
+          imageAsset: 'assets/images/cards/POW-15.webp',
           timing: CardTiming.duringRound,
+        ),
+        AuctionCard(
+          id: 'POW-16',
+          type: ActionCardType.sabotage,
+          titleAr: 'Sabotage',
+          descriptionAr: 'غيّر أحدث لاعب للخصم بلاعب أضعف في نفس المركز بفرق 4-8 نقاط.',
+          imageAsset: 'assets/images/cards/POW-16.webp',
+          timing: CardTiming.afterRound,
         ),
       ];
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/theme/mercato_theme.dart';
 import '../domain/auction_card.dart';
@@ -6,6 +7,15 @@ import '../domain/auction_engine.dart';
 import '../domain/auction_state.dart';
 import 'pre_match_tactics_screen.dart';
 import 'squad_placement_screen.dart';
+import 'widgets/mercato_player_card.dart';
+
+enum _PlatformStage {
+  showingFeatured,
+  featuredFlyingOut,
+  hiddenDroppingAndSpinning,
+  hiddenRevealed,
+  hiddenFlyingOut,
+}
 
 class AuctionTableScreen extends StatefulWidget {
   final AuctionEngine engine;
@@ -21,15 +31,22 @@ class AuctionTableScreen extends StatefulWidget {
   State<AuctionTableScreen> createState() => _AuctionTableScreenState();
 }
 
-class _AuctionTableScreenState extends State<AuctionTableScreen> {
+class _AuctionTableScreenState extends State<AuctionTableScreen>
+    with SingleTickerProviderStateMixin {
   late AuctionState _state;
   int _draftBidM = 1;
-  int _secondsLeft = 20;
+  int _secondsLeft = 15; // Mandatory 15s renewable timer
   Timer? _timer;
+  _PlatformStage _platformStage = _PlatformStage.showingFeatured;
+  late final AnimationController _spinCtrl;
 
   @override
   void initState() {
     super.initState();
+    _spinCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
     _state = widget.engine.startMatch(
       opponentType: widget.opponentType,
       opponentName: widget.opponentType == MatchOpponentType.ai
@@ -42,24 +59,23 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _spinCtrl.dispose();
     super.dispose();
   }
 
-  void _startTurnTimer() {
+  void _resetTurnTimer() {
     _timer?.cancel();
-    _secondsLeft = 20;
+    setState(() => _secondsLeft = 15);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted) {
-        t.cancel();
-        return;
-      }
-      if (_state.phase != RoundPhase.bidding) {
+      if (!mounted || _state.phase != RoundPhase.bidding) {
         t.cancel();
         return;
       }
       if (_secondsLeft <= 1) {
         t.cancel();
-        _onFold();
+        if (_state.isPlayersTurn) {
+          _onFold();
+        }
       } else {
         setState(() => _secondsLeft--);
       }
@@ -70,11 +86,13 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
     setState(() {
       _state = widget.engine.beginBidding(_state);
       _draftBidM = 1;
+      _platformStage = _PlatformStage.showingFeatured;
     });
-    _startTurnTimer();
+    _resetTurnTimer();
   }
 
   void _adjustBid(int delta) {
+    if (!_state.isPlayersTurn) return;
     final minBid = _state.highestBidderIsPlayer == null
         ? 1
         : _state.currentBidM + 1;
@@ -85,21 +103,33 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
   }
 
   void _onSubmitBid() {
-    final minBid = _state.highestBidderIsPlayer == null
-        ? 1
-        : _state.currentBidM + 1;
-    if (_state.playerBudgetM < minBid) {
-      _onFold();
+    if (!_state.isPlayersTurn || _state.phase != RoundPhase.bidding) return;
+    final locked = widget.engine.submitPlayerBidLocked(_state, _draftBidM);
+    setState(() {
+      _state = locked;
+    });
+
+    if (locked.phase == RoundPhase.roundTransition) {
+      _runFiveStepTransition(locked);
       return;
     }
-    final bidToSend = _draftBidM.clamp(minBid, _state.playerBudgetM);
-    final next = widget.engine.submitPlayerBid(_state, bidToSend);
-    _handleStateTransition(next);
+
+    // Reset 15s timer for opponent's turn
+    _resetTurnTimer();
+
+    if (locked.opponentType == MatchOpponentType.ai) {
+      Future<void>.delayed(const Duration(milliseconds: 850), () {
+        if (!mounted || _state.phase != RoundPhase.bidding) return;
+        final afterAi = widget.engine.runAiResponse(_state);
+        _applyEngineState(afterAi);
+      });
+    }
   }
 
   void _onFold() {
+    if (!_state.isPlayersTurn || _state.phase != RoundPhase.bidding) return;
     final next = widget.engine.foldPlayer(_state);
-    _handleStateTransition(next);
+    _applyEngineState(next);
   }
 
   void _onUseCard(AuctionCard card) {
@@ -107,37 +137,26 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
     if (card.type == ActionCardType.legendPlayer) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('كارت الأسطورة يُستخدم قبل المحاكاة بعد الجولة 20.'),
+          content: Text('كارت التبديل يُستخدم قبل المحاكاة بعد الجولة 20.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
       return;
     }
     final next = widget.engine.useActionCard(_state, card.id);
-    _handleStateTransition(next);
+    _applyEngineState(next);
   }
 
-  Future<void> _handleStateTransition(AuctionState next) async {
+  void _applyEngineState(AuctionState next) {
     _timer?.cancel();
     setState(() {
       _state = next;
-      _draftBidM = (next.currentBidM + 1).clamp(1, next.playerBudgetM.clamp(1, 2000));
+      _draftBidM =
+          (next.currentBidM + 1).clamp(1, next.playerBudgetM.clamp(1, 2000));
     });
 
-    if (next.phase == RoundPhase.placePlayer && next.pendingPlayerToPlace != null) {
-      final slotId = await Navigator.of(context).push<String>(
-        MaterialPageRoute<String>(
-          builder: (_) => SquadPlacementScreen(state: next),
-        ),
-      );
-      if (!mounted) return;
-      final chosenSlot = slotId ??
-          next.playerSquad
-              .availableSlotsFor(next.pendingPlayerToPlace!.player.group)
-              .first
-              .id;
-      final afterPlace = widget.engine.placePlayerInSlot(next, chosenSlot);
-      _handleStateTransition(afterPlace);
+    if (next.phase == RoundPhase.roundTransition) {
+      _runFiveStepTransition(next);
       return;
     }
 
@@ -154,41 +173,267 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
     }
 
     if (next.phase == RoundPhase.bidding) {
-      _startTurnTimer();
+      setState(() => _platformStage = _PlatformStage.showingFeatured);
+      _resetTurnTimer();
     }
   }
+
+  /// Exact mandatory 5-step single-platform animation on AUC-PLATFORM:
+  /// 1. Featured card on AUC-PLATFORM
+  /// 2. Featured card flies off platform to winner
+  /// 3. FRM-HIDDEN drops from above onto SAME platform and spins
+  /// 4. Hidden player reveals with its true tier frame (FRM-LEG / FRM-GLD / etc.)
+  /// 5. Hidden card flies off platform to its new owner -> open Squad Placement
+  Future<void> _runFiveStepTransition(AuctionState resolved) async {
+    _timer?.cancel();
+
+    // Step 2: Featured flies to winner
+    setState(() => _platformStage = _PlatformStage.featuredFlyingOut);
+    await Future<void>.delayed(const Duration(milliseconds: 520));
+    if (!mounted) return;
+
+    // Step 3: FRM-HIDDEN drops onto SAME platform & spins
+    setState(() => _platformStage = _PlatformStage.hiddenDroppingAndSpinning);
+    _spinCtrl.repeat();
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    if (!mounted) return;
+
+    // Step 4: Reveal real hidden player with its true tier frame
+    _spinCtrl.stop();
+    _spinCtrl.value = 0;
+    setState(() => _platformStage = _PlatformStage.hiddenRevealed);
+    await Future<void>.delayed(const Duration(milliseconds: 950));
+    if (!mounted) return;
+
+    // Step 5: Hidden card flies to folder/new owner
+    setState(() => _platformStage = _PlatformStage.hiddenFlyingOut);
+    await Future<void>.delayed(const Duration(milliseconds: 480));
+    if (!mounted) return;
+
+    final toPlace = widget.engine.completeRoundTransition(resolved);
+    setState(() => _state = toPlace);
+
+    final slotId = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => SquadPlacementScreen(state: toPlace),
+      ),
+    );
+    if (!mounted) return;
+    final chosenSlot = slotId ??
+        toPlace.playerSquad
+            .availableSlotsFor(toPlace.pendingPlayerToPlace!.player.group)
+            .first
+            .id;
+    final nextRoundState = widget.engine.placePlayerInSlot(toPlace, chosenSlot);
+    _applyEngineState(nextRoundState);
+  }
+
+  String _auctioneerAsset(AuctioneerPose pose) => switch (pose) {
+        AuctioneerPose.idle => 'assets/images/auction/AUC-AUCTIONEER-IDLE.webp',
+        AuctioneerPose.point => 'assets/images/auction/AUC-AUCTIONEER-POINT.webp',
+        AuctioneerPose.raise => 'assets/images/auction/AUC-AUCTIONEER-RAISE.webp',
+        AuctioneerPose.strike => 'assets/images/auction/AUC-AUCTIONEER-STRIKE.webp',
+      };
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: RadialGradient(
-            center: Alignment.center,
-            radius: 1.1,
-            colors: [Color(0xFF282012), Color(0xFF0A0D14)],
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: Stack(
-                children: [
-                  Column(
+      backgroundColor: const Color(0xFF0A0D14),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // LAYER 1: AUC-BG (Golden room + black-and-gold oval table)
+                Positioned.fill(
+                  child: Image.asset(
+                    'assets/images/auction/AUC-BG.png',
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(
+                      color: const Color(0xFF1A140A),
+                    ),
+                  ),
+                ),
+
+                // LAYER 2: Auctioneer on AUC-CHAIR-AUCTIONEER + Opponent left
+                Positioned(
+                  top: 155,
+                  left: 0,
+                  right: 0,
+                  height: 220,
+                  child: Stack(
+                    alignment: Alignment.center,
                     children: [
-                      _buildScoreboardBar(),
-                      _buildRoundPill(),
-                      _buildSixCardsRow(),
-                      if (_state.lastEventBanner != null) _buildBanner(),
-                      Expanded(child: _buildAuctionCenter()),
-                      _buildBidControls(),
-                      const SizedBox(height: 12),
+                      // Auctioneer chair + 4-frame auctioneer
+                      Positioned(
+                        top: 12,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Image.asset(
+                              'assets/images/auction/AUC-CHAIR-AUCTIONEER.webp',
+                              height: 150,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                            ),
+                            Image.asset(
+                              _auctioneerAsset(_state.auctioneerPose),
+                              height: 155,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Auctioneer speech bubble
+                      Positioned(
+                        top: 0,
+                        child: Container(
+                          constraints: const BoxConstraints(maxWidth: 260),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.94),
+                            borderRadius: BorderRadius.circular(14),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black38, blurRadius: 8),
+                            ],
+                          ),
+                          child: Text(
+                            _state.auctioneerSpeech,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFF111827),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                      // Opponent on the left (IDLE / BIDDING)
+                      Positioned(
+                        left: 10,
+                        bottom: 0,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          child: Image.asset(
+                            _state.opponentBiddingPose
+                                ? 'assets/images/auction/AUC-OPP-BIDDING.webp'
+                                : 'assets/images/auction/AUC-OPP-IDLE.webp',
+                            key: ValueKey<bool>(_state.opponentBiddingPose),
+                            height: 165,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
-                  if (_state.phase == RoundPhase.introCards) _buildIntroCardsModal(),
-                ],
-              ),
+                ),
+
+                // LAYER 3: Single AUC-PLATFORM on right of table + 5-step animated card
+                Positioned(
+                  top: 290,
+                  right: 18,
+                  width: 195,
+                  height: 290,
+                  child: _buildSingleAuctionPlatform(),
+                ),
+
+                // Golden Hidden / Hidden Reveal private preview (owner only!)
+                if (_state.hiddenRevealedToPlayer &&
+                    _state.phase == RoundPhase.bidding &&
+                    _state.hiddenPlayer != null)
+                  Positioned(
+                    top: 330,
+                    left: 16,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.75),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: MercatoColors.gold),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'المخفي (لك وحدك)',
+                            style: TextStyle(
+                              color: MercatoColors.gold,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          MercatoPlayerCard(
+                            player: _state.hiddenPlayer!,
+                            width: 92,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // LAYER 4: Player from behind at bottom (AUC-CHAIR-ME + AUC-ME-BACK + HANDS)
+                Positioned(
+                  bottom: 112,
+                  left: 0,
+                  right: 0,
+                  height: 150,
+                  child: IgnorePointer(
+                    child: Stack(
+                      alignment: Alignment.bottomCenter,
+                      children: [
+                        Image.asset(
+                          'assets/images/auction/AUC-CHAIR-ME.webp',
+                          height: 135,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        ),
+                        Image.asset(
+                          'assets/images/auction/AUC-ME-BACK.webp',
+                          height: 135,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        ),
+                        Positioned(
+                          bottom: 14,
+                          child: Image.asset(
+                            _state.playerHandsBidding
+                                ? 'assets/images/auction/AUC-HANDS-BIDDING.webp'
+                                : 'assets/images/auction/AUC-HANDS-REST.webp',
+                            height: 68,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // LAYER 5: Top HUD + 6 Cards bar + Bidding controls
+                Column(
+                  children: [
+                    _buildTopHud(),
+                    _buildSixCardsBar(),
+                    if (_state.lastEventBanner != null) _buildBanner(),
+                    const Spacer(),
+                    _buildBiddingPanel(),
+                    const SizedBox(height: 8),
+                  ],
+                ),
+
+                if (_state.phase == RoundPhase.introCards)
+                  _buildIntroCardsModal(),
+              ],
             ),
           ),
         ),
@@ -196,43 +441,231 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
     );
   }
 
-  Widget _buildScoreboardBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: _budgetBox(
-              name: _state.opponentName,
-              budgetM: _state.opponentBudgetM,
-              accent: MercatoColors.danger,
+  Widget _buildSingleAuctionPlatform() {
+    Widget cardWidget;
+    Offset targetOffset = Offset.zero;
+    double targetOpacity = 1.0;
+
+    if (_state.roundKind == RoundKind.player && _state.featuredPlayer != null) {
+      switch (_platformStage) {
+        case _PlatformStage.showingFeatured:
+          cardWidget = MercatoPlayerCard(
+            player: _state.featuredPlayer!,
+            width: 150,
+          );
+        case _PlatformStage.featuredFlyingOut:
+          cardWidget = MercatoPlayerCard(
+            player: _state.featuredPlayer!,
+            width: 150,
+          );
+          targetOffset = _state.playerWonLastRound
+              ? const Offset(-0.5, 1.3)
+              : const Offset(-1.5, -0.7);
+          targetOpacity = 0.0;
+        case _PlatformStage.hiddenDroppingAndSpinning:
+          cardWidget = AnimatedBuilder(
+            animation: _spinCtrl,
+            builder: (_, child) => Transform(
+              alignment: Alignment.center,
+              transform: Matrix4.identity()
+                ..setEntry(3, 2, 0.0015)
+                ..rotateY(_spinCtrl.value * 2 * math.pi),
+              child: child,
             ),
-          ),
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 10),
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: MercatoColors.bgCard,
-              border: Border.all(
-                color: _secondsLeft <= 5
-                    ? MercatoColors.danger
-                    : MercatoColors.gold,
-                width: 2.2,
+            child: const MercatoHiddenCard(width: 150),
+          );
+        case _PlatformStage.hiddenRevealed:
+          cardWidget = MercatoPlayerCard(
+            player: _state.hiddenPlayer!,
+            width: 150,
+          );
+        case _PlatformStage.hiddenFlyingOut:
+          cardWidget = MercatoPlayerCard(
+            player: _state.hiddenPlayer!,
+            width: 150,
+          );
+          targetOffset = _state.playerWonLastRound
+              ? const Offset(-1.5, -0.7) // Opponent lost -> gets hidden
+              : const Offset(-0.5, 1.3); // Player lost -> gets hidden
+          targetOpacity = 0.0;
+      }
+    } else if (_state.roundKind == RoundKind.manager &&
+        _state.featuredManager != null) {
+      final m = _state.featuredManager!;
+      cardWidget = _simpleEntityCard(
+        title: m.nameEn,
+        subtitle: m.nameAr,
+        badge: 'المدرب • المستوى ${m.level}',
+        assetPath: m.assetPath,
+      );
+    } else if (_state.roundKind == RoundKind.club &&
+        _state.featuredClub != null) {
+      final c = _state.featuredClub!;
+      cardWidget = _simpleEntityCard(
+        title: c.nameEn,
+        subtitle: c.nameAr,
+        badge: 'النادي • المستوى ${c.level}',
+        assetPath: c.assetPath,
+      );
+    } else {
+      cardWidget = const SizedBox.shrink();
+    }
+
+    return Stack(
+      alignment: Alignment.bottomCenter,
+      children: [
+        // The single AUC-PLATFORM pedestal
+        Positioned(
+          bottom: 0,
+          child: Image.asset(
+            'assets/images/auction/AUC-PLATFORM.webp',
+            width: 185,
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => Container(
+              width: 160,
+              height: 36,
+              decoration: BoxDecoration(
+                color: MercatoColors.goldDark.withOpacity(0.5),
+                borderRadius: BorderRadius.circular(30),
               ),
             ),
-            alignment: Alignment.center,
-            child: Text(
-              '$_secondsLeft',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+        ),
+        // Card mounted on the same AUC-PLATFORM
+        Positioned(
+          bottom: 34,
+          child: AnimatedSlide(
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeInOutCubic,
+            offset: targetOffset,
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 360),
+              opacity: targetOpacity,
+              child: cardWidget,
             ),
           ),
-          Expanded(
-            child: _budgetBox(
-              name: _state.playerName,
-              budgetM: _state.playerBudgetM,
-              accent: MercatoColors.pitchBright,
+        ),
+      ],
+    );
+  }
+
+  Widget _simpleEntityCard({
+    required String title,
+    required String subtitle,
+    required String badge,
+    required String assetPath,
+  }) {
+    return Container(
+      width: 155,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: MercatoColors.bgCard.withOpacity(0.95),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: MercatoColors.gold, width: 2),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            badge,
+            style: const TextStyle(
+              color: MercatoColors.gold,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 110,
+            child: Image.asset(
+              assetPath,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) =>
+                  const Icon(Icons.shield, size: 60, color: MercatoColors.gold),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+          ),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: MercatoColors.textSecondary,
+              fontSize: 11,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopHud() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _budgetBox(
+                  name: _state.opponentName,
+                  budgetM: _state.opponentBudgetM,
+                  accent: MercatoColors.danger,
+                ),
+              ),
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: MercatoColors.bgCard.withOpacity(0.92),
+                  border: Border.all(
+                    color: _secondsLeft <= 5
+                        ? MercatoColors.danger
+                        : MercatoColors.gold,
+                    width: 2.2,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  '$_secondsLeft',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: _budgetBox(
+                  name: _state.playerName,
+                  budgetM: _state.playerBudgetM,
+                  accent: MercatoColors.pitchBright,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.68),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: MercatoColors.gold.withOpacity(0.6)),
+            ),
+            child: Text(
+              'الجولة ${_state.round} / 20 • ${_state.roundTargetLabel} • أعلى عرض: €${_state.currentBidM}M',
+              style: const TextStyle(
+                color: MercatoColors.gold,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
         ],
@@ -246,11 +679,11 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
     required Color accent,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: MercatoColors.bgCard.withOpacity(0.92),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: accent.withOpacity(0.55)),
+        color: Colors.black.withOpacity(0.75),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accent.withOpacity(0.65)),
       ),
       child: Column(
         children: [
@@ -258,12 +691,15 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
             name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, color: MercatoColors.textSecondary),
+            style: const TextStyle(
+              fontSize: 11,
+              color: MercatoColors.textSecondary,
+            ),
           ),
           Text(
             '${budgetM}M',
             style: const TextStyle(
-              fontSize: 17,
+              fontSize: 16,
               fontWeight: FontWeight.w800,
               color: MercatoColors.gold,
             ),
@@ -273,76 +709,68 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
     );
   }
 
-  Widget _buildRoundPill() {
-    final kindLabel = switch (_state.roundKind) {
-      RoundKind.player => 'مزاد لاعب',
-      RoundKind.manager => 'مزاد المدربين',
-      RoundKind.club => 'مزاد النادي',
-    };
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      decoration: BoxDecoration(
-        color: MercatoColors.gold.withOpacity(0.16),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: MercatoColors.gold.withOpacity(0.5)),
-      ),
-      child: Text(
-        'الجولة ${_state.round} / 20 • $kindLabel',
-        style: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: MercatoColors.gold,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSixCardsRow() {
+  /// 6 cards bar: 2 swap players + 4 Mercato action cards (POW-01..16, NO OVR or stars on action cards).
+  Widget _buildSixCardsBar() {
     return SizedBox(
-      height: 76,
+      height: 74,
       child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         scrollDirection: Axis.horizontal,
         itemCount: _state.playerCards.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
         itemBuilder: (context, i) {
           final card = _state.playerCards[i];
           return Opacity(
-            opacity: card.used ? 0.35 : 1.0,
+            opacity: card.used ? 0.32 : 1.0,
             child: InkWell(
               onTap: card.used ? null : () => _onUseCard(card),
               borderRadius: BorderRadius.circular(10),
               child: Container(
-                width: 92,
-                padding: const EdgeInsets.all(6),
+                width: 66,
+                padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
-                  color: MercatoColors.bgElevated,
+                  color: Colors.black.withOpacity(0.72),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                     color: card.type == ActionCardType.legendPlayer
                         ? MercatoColors.gold
-                        : MercatoColors.info.withOpacity(0.6),
+                        : MercatoColors.info.withOpacity(0.7),
                   ),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      card.type == ActionCardType.legendPlayer
-                          ? Icons.star_rounded
-                          : Icons.auto_awesome,
-                      color: MercatoColors.gold,
-                      size: 18,
+                    Expanded(
+                      child: card.imageAsset != null
+                          ? Image.asset(
+                              card.imageAsset!,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => const Icon(
+                                Icons.auto_awesome,
+                                color: MercatoColors.gold,
+                                size: 22,
+                              ),
+                            )
+                          : (card.legendPlayer != null
+                              ? Image.asset(
+                                  card.legendPlayer!.assetPath,
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, __, ___) => const Icon(
+                                    Icons.person,
+                                    color: MercatoColors.gold,
+                                  ),
+                                )
+                              : const Icon(Icons.star, color: MercatoColors.gold)),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Text(
-                      card.titleAr,
-                      maxLines: 2,
-                      textAlign: TextAlign.center,
+                      card.legendPlayer != null
+                          ? card.legendPlayer!.position
+                          : card.titleAr,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 10,
+                        fontSize: 9,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -358,183 +786,64 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
 
   Widget _buildBanner() {
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      margin: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       decoration: BoxDecoration(
-        color: MercatoColors.bgCard,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: MercatoColors.gold.withOpacity(0.4)),
+        color: Colors.black.withOpacity(0.78),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: MercatoColors.gold.withOpacity(0.5)),
       ),
       child: Text(
         _state.lastEventBanner!,
         textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
       ),
     );
   }
 
-  Widget _buildAuctionCenter() {
-    String title = '';
-    String subtitle = '';
-    String? imgPath;
-    String badge = '';
-
-    if (_state.roundKind == RoundKind.player && _state.featuredPlayer != null) {
-      final p = _state.featuredPlayer!;
-      title = p.nameEn;
-      subtitle = p.nameAr;
-      imgPath = p.assetPath;
-      badge = '${p.ovr} • ${p.position}';
-    } else if (_state.roundKind == RoundKind.manager && _state.featuredManager != null) {
-      final m = _state.featuredManager!;
-      title = m.nameEn;
-      subtitle = m.nameAr;
-      imgPath = m.assetPath;
-      badge = 'المستوى ${m.level} ★';
-    } else if (_state.roundKind == RoundKind.club && _state.featuredClub != null) {
-      final c = _state.featuredClub!;
-      title = c.nameEn;
-      subtitle = c.nameAr;
-      imgPath = c.assetPath;
-      badge = 'المستوى ${c.level} ★';
-    }
-
-    return Center(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 210,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(22),
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF1E3A8A), Color(0xFF0F172A)],
-                ),
-                border: Border.all(color: MercatoColors.gold, width: 2),
-                boxShadow: [
-                  BoxShadow(
-                    color: MercatoColors.gold.withOpacity(0.22),
-                    blurRadius: 24,
-                  ),
-                ],
-              ),
-              child: Column(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: MercatoColors.gold,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Text(
-                      badge,
-                      style: const TextStyle(
-                        color: MercatoColors.bgDark,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    height: 120,
-                    child: imgPath == null
-                        ? const Icon(Icons.person, size: 70, color: Colors.white54)
-                        : Image.asset(
-                            imgPath,
-                            fit: BoxFit.contain,
-                            errorBuilder: (_, __, ___) => const Icon(
-                              Icons.sports_soccer,
-                              size: 64,
-                              color: MercatoColors.gold,
-                            ),
-                          ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 16,
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: MercatoColors.textSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_state.hiddenRevealedToPlayer && _state.hiddenPlayer != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                'اللاعب الخفي المكشوف: ${_state.hiddenPlayer!.nameEn} (${_state.hiddenPlayer!.ovr})',
-                style: const TextStyle(
-                  color: MercatoColors.gold,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-              ),
-            ],
-            const SizedBox(height: 10),
-            Text(
-              'أعلى عرض حالي: €${_state.currentBidM}M',
-              style: const TextStyle(
-                color: MercatoColors.textSecondary,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-        ),
+  /// Bidding controls: +1/+5/+10 and -1/-5/-10 + single-turn Confirm (✓) + Fold.
+  Widget _buildBiddingPanel() {
+    final canAct = _state.isPlayersTurn && _state.phase == RoundPhase.bidding;
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.82),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: MercatoColors.gold.withOpacity(0.45)),
       ),
-    );
-  }
-
-  Widget _buildBidControls() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _stepBtn('-10', () => _adjustBid(-10)),
-              _stepBtn('-5', () => _adjustBid(-5)),
+              _stepBtn('-10', canAct ? () => _adjustBid(-10) : null),
+              _stepBtn('-5', canAct ? () => _adjustBid(-5) : null),
+              _stepBtn('-1', canAct ? () => _adjustBid(-1) : null),
               Container(
-                margin: const EdgeInsets.symmetric(horizontal: 10),
-                padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                margin: const EdgeInsets.symmetric(horizontal: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 decoration: BoxDecoration(
                   color: MercatoColors.bgCard,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: MercatoColors.gold, width: 1.8),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: MercatoColors.gold, width: 1.6),
                 ),
                 child: Text(
                   '€${_draftBidM}M',
                   style: const TextStyle(
-                    fontSize: 22,
+                    fontSize: 17,
                     fontWeight: FontWeight.w800,
                     color: MercatoColors.gold,
                   ),
                 ),
               ),
-              _stepBtn('+5', () => _adjustBid(5)),
-              _stepBtn('+10', () => _adjustBid(10)),
+              _stepBtn('+1', canAct ? () => _adjustBid(1) : null),
+              _stepBtn('+5', canAct ? () => _adjustBid(5) : null),
+              _stepBtn('+10', canAct ? () => _adjustBid(10) : null),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
@@ -542,34 +851,36 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
                   style: FilledButton.styleFrom(
                     backgroundColor: MercatoColors.pitchGreen,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    disabledBackgroundColor: Colors.grey.shade800,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  onPressed: _onSubmitBid,
-                  icon: const Icon(Icons.check_rounded),
+                  onPressed: canAct ? _onSubmitBid : null,
+                  icon: const Icon(Icons.check_rounded, size: 20),
                   label: Text(
-                    'زايد بـ €${_draftBidM}M',
+                    canAct ? 'تأكيد €${_draftBidM}M' : 'بانتظار رد الخصم...',
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: MercatoColors.danger,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    disabledBackgroundColor: Colors.grey.shade800,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  onPressed: _onFold,
-                  icon: const Icon(Icons.skip_next_rounded),
+                  onPressed: canAct ? _onFold : null,
+                  icon: const Icon(Icons.exit_to_app_rounded, size: 20),
                   label: const Text(
-                    'تخطي (خد الخفي)',
+                    'انسحاب (المخفي)',
                     style: TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
@@ -581,29 +892,32 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
     );
   }
 
-  Widget _stepBtn(String label, VoidCallback onPressed) {
+  Widget _stepBtn(String label, VoidCallback? onPressed) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: OutlinedButton(
         style: OutlinedButton.styleFrom(
           foregroundColor: Colors.white,
           side: const BorderSide(color: MercatoColors.borderSubtle),
-          minimumSize: const Size(48, 42),
+          minimumSize: const Size(38, 34),
           padding: EdgeInsets.zero,
         ),
         onPressed: onPressed,
-        child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+        child: Text(
+          label,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+        ),
       ),
     );
   }
 
   Widget _buildIntroCardsModal() {
     return Container(
-      color: Colors.black.withOpacity(0.84),
+      color: Colors.black.withOpacity(0.86),
       alignment: Alignment.center,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       child: Container(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: MercatoColors.bgCard,
           borderRadius: BorderRadius.circular(20),
@@ -615,18 +929,18 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
             const Text(
               'كروتك الستة للماتش',
               style: TextStyle(
-                fontSize: 20,
+                fontSize: 19,
                 fontWeight: FontWeight.w800,
                 color: MercatoColors.gold,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             ..._state.playerCards.asMap().entries.map(
                   (e) => Container(
-                    margin: const EdgeInsets.only(bottom: 8),
+                    margin: const EdgeInsets.only(bottom: 7),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+                      horizontal: 10,
+                      vertical: 7,
                     ),
                     decoration: BoxDecoration(
                       color: MercatoColors.bgElevated,
@@ -634,18 +948,15 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
                     ),
                     child: Row(
                       children: [
-                        CircleAvatar(
-                          radius: 12,
-                          backgroundColor: MercatoColors.gold,
-                          child: Text(
-                            '${e.key + 1}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: MercatoColors.bgDark,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
+                        if (e.value.imageAsset != null)
+                          Image.asset(
+                            e.value.imageAsset!,
+                            width: 34,
+                            height: 34,
+                            fit: BoxFit.contain,
+                          )
+                        else
+                          const Icon(Icons.star, color: MercatoColors.gold, size: 28),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -672,7 +983,7 @@ class _AuctionTableScreenState extends State<AuctionTableScreen> {
                     ),
                   ),
                 ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
               child: FilledButton(

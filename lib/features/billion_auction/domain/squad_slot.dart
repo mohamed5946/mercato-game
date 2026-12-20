@@ -71,7 +71,7 @@ class TeamSquad {
     this.club,
   });
 
-  /// 11 Starters (4-3-3) + 7 Bench (2 FWD, 2 MID, 2 DEF, 1 GK) = 18 slots
+  /// Exact 11 Starters (4-3-3) + 7 Bench (2 FWD, 2 MID, 2 DEF, 1 GK) = 18 slots.
   factory TeamSquad.empty() {
     return const TeamSquad(
       starters: [
@@ -81,20 +81,20 @@ class TeamSquad {
         SquadSlot(id: 's_cb2', label: 'CB', group: PositionGroup.def, isStarter: true),
         SquadSlot(id: 's_rb', label: 'RB', group: PositionGroup.def, isStarter: true),
         SquadSlot(id: 's_cm1', label: 'CM', group: PositionGroup.mid, isStarter: true),
-        SquadSlot(id: 's_cam', label: 'CAM', group: PositionGroup.mid, isStarter: true),
         SquadSlot(id: 's_cm2', label: 'CM', group: PositionGroup.mid, isStarter: true),
+        SquadSlot(id: 's_cam', label: 'CAM', group: PositionGroup.mid, isStarter: true),
         SquadSlot(id: 's_lw', label: 'LW', group: PositionGroup.fwd, isStarter: true),
-        SquadSlot(id: 's_st', label: 'ST', group: PositionGroup.fwd, isStarter: true),
         SquadSlot(id: 's_rw', label: 'RW', group: PositionGroup.fwd, isStarter: true),
+        SquadSlot(id: 's_st', label: 'ST', group: PositionGroup.fwd, isStarter: true),
       ],
       bench: [
-        SquadSlot(id: 'b_gk', label: 'حراسة', group: PositionGroup.gk, isStarter: false),
-        SquadSlot(id: 'b_def1', label: 'دفاع', group: PositionGroup.def, isStarter: false),
-        SquadSlot(id: 'b_def2', label: 'دفاع', group: PositionGroup.def, isStarter: false),
-        SquadSlot(id: 'b_mid1', label: 'وسط', group: PositionGroup.mid, isStarter: false),
-        SquadSlot(id: 'b_mid2', label: 'وسط', group: PositionGroup.mid, isStarter: false),
         SquadSlot(id: 'b_fwd1', label: 'هجوم', group: PositionGroup.fwd, isStarter: false),
         SquadSlot(id: 'b_fwd2', label: 'هجوم', group: PositionGroup.fwd, isStarter: false),
+        SquadSlot(id: 'b_mid1', label: 'وسط', group: PositionGroup.mid, isStarter: false),
+        SquadSlot(id: 'b_mid2', label: 'وسط', group: PositionGroup.mid, isStarter: false),
+        SquadSlot(id: 'b_def1', label: 'دفاع', group: PositionGroup.def, isStarter: false),
+        SquadSlot(id: 'b_def2', label: 'دفاع', group: PositionGroup.def, isStarter: false),
+        SquadSlot(id: 'b_gk', label: 'حراسة', group: PositionGroup.gk, isStarter: false),
       ],
     );
   }
@@ -103,29 +103,36 @@ class TeamSquad {
 
   int get filledCount => allSlots.where((s) => !s.isEmpty).length;
 
+  /// Strict line-locked starter availability (never allow a player in another line).
+  List<SquadSlot> availableStarterSlotsFor(PositionGroup group) =>
+      starters.where((s) => s.isEmpty && s.group == group).toList(growable: false);
+
+  /// Strict line-locked bench availability (max: 2 FWD, 2 MID, 2 DEF, 1 GK).
+  List<SquadSlot> availableBenchSlotsFor(PositionGroup group) =>
+      bench.where((s) => s.isEmpty && s.group == group).toList(growable: false);
+
+  bool isStarterLineFull(PositionGroup group) =>
+      availableStarterSlotsFor(group).isEmpty;
+
+  bool isBenchLineFull(PositionGroup group) =>
+      availableBenchSlotsFor(group).isEmpty;
+
+  /// Strict line-compatible available slots only (never cross-line).
   List<SquadSlot> availableSlotsFor(PositionGroup group) {
-    final matching = allSlots.where((s) => s.isEmpty && s.group == group).toList();
-    if (matching.isNotEmpty) return matching;
-    return allSlots.where((s) => s.isEmpty).toList();
+    return [
+      ...availableStarterSlotsFor(group),
+      ...availableBenchSlotsFor(group),
+    ];
+  }
+
+  /// All filled slots (starters + bench) in the same line for manual swap cards.
+  List<SquadSlot> filledSlotsInLine(PositionGroup group) {
+    return allSlots
+        .where((s) => !s.isEmpty && s.group == group)
+        .toList(growable: false);
   }
 
   TeamSquad placeInSlot(String slotId, AcquiredPlayer player) {
-    return TeamSquad(
-      starters: starters
-          .map((s) => s.id == slotId ? s.withOccupant(player) : s)
-          .toList(growable: false),
-      bench: bench
-          .map((s) => s.id == slotId ? s.withOccupant(player) : s)
-          .toList(growable: false),
-      manager: manager,
-      club: club,
-    );
-  }
-
-  TeamSquad replaceOccupant(String slotId, AcquiredPlayer? newOccupant) =>
-      placeInSlotNullable(slotId, newOccupant);
-
-  TeamSquad placeInSlotNullable(String slotId, AcquiredPlayer? player) {
     return TeamSquad(
       starters: starters
           .map((s) => s.id == slotId ? s.withOccupant(player) : s)

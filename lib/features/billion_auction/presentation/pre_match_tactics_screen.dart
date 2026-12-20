@@ -5,6 +5,7 @@ import '../domain/auction_engine.dart';
 import '../domain/auction_state.dart';
 import '../domain/match_simulator.dart';
 import 'live_match_screen.dart';
+import 'widgets/mercato_player_card.dart';
 
 class PreMatchTacticsScreen extends StatefulWidget {
   final AuctionEngine engine;
@@ -24,6 +25,7 @@ class _PreMatchTacticsScreenState extends State<PreMatchTacticsScreen> {
   late AuctionState _state;
   late MatchTactic _suggested;
   late MatchTactic _selected;
+  AuctionCard? _activeSwapCard; // Opens horizontal same-line picker bar
 
   @override
   void initState() {
@@ -33,49 +35,13 @@ class _PreMatchTacticsScreenState extends State<PreMatchTacticsScreen> {
     _selected = _suggested;
   }
 
-  Future<void> _useLegend(AuctionCard card) async {
-    final legend = card.legendPlayer;
-    if (legend == null || card.used) return;
-    final compatible = _state.playerSquad.allSlots
-        .where((s) => s.occupant != null && s.group == legend.group)
-        .toList();
-    final choices = compatible.isNotEmpty
-        ? compatible
-        : _state.playerSquad.starters.where((s) => s.occupant != null).toList();
-    if (choices.isEmpty) return;
-
-    final pickedSlotId = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: MercatoColors.bgCard,
-      builder: (ctx) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(16),
-        children: [
-          Text(
-            'اختار لاعب لتبديله بالأسطورة ${legend.nameEn} (${legend.ovr})',
-            style: const TextStyle(
-              fontWeight: FontWeight.w800,
-              color: MercatoColors.gold,
-            ),
-          ),
-          const SizedBox(height: 10),
-          ...choices.map(
-            (slot) => ListTile(
-              title: Text('${slot.occupant!.player.nameEn} (${slot.occupant!.effectiveOvr})'),
-              subtitle: Text('${slot.label} • ${slot.isStarter ? 'أساسي' : 'احتياطي'}'),
-              trailing: const Icon(Icons.swap_horiz, color: MercatoColors.gold),
-              onTap: () => Navigator.of(ctx).pop(slot.id),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    if (pickedSlotId != null && mounted) {
-      setState(() {
-        _state = widget.engine.useLegendCard(_state, card.id, pickedSlotId);
-      });
-    }
+  void _applyManualSwap(String targetSlotId) {
+    final card = _activeSwapCard;
+    if (card == null) return;
+    setState(() {
+      _state = widget.engine.useLegendCard(_state, card.id, targetSlotId);
+      _activeSwapCard = null;
+    });
   }
 
   void _startSimulation() {
@@ -98,49 +64,137 @@ class _PreMatchTacticsScreenState extends State<PreMatchTacticsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final legendCards = _state.playerCards
+    final swapCards = _state.playerCards
         .where((c) => c.type == ActionCardType.legendPlayer && !c.used)
         .toList();
 
+    final sameLineCandidates = _activeSwapCard?.legendPlayer == null
+        ? const []
+        : _state.playerSquad.filledSlotsInLine(_activeSwapCard!.legendPlayer!.group);
+
     return Scaffold(
-      appBar: AppBar(title: const Text('أسلوب اللعب وكروت قبل المحاكاة')),
+      appBar: AppBar(title: const Text('أسلوب اللعب وكروت التبديل')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
             children: [
-              if (legendCards.isNotEmpty) ...[
+              if (swapCards.isNotEmpty) ...[
                 const Text(
-                  'كروت الأساطير المتاحة للتبديل قبل المباراة:',
+                  'كروت التبديل (اضغط لاختيار اللاعب اللي يتبدل مكانه):',
                   style: TextStyle(
                     fontWeight: FontWeight.w800,
                     color: MercatoColors.gold,
                   ),
                 ),
                 const SizedBox(height: 8),
-                ...legendCards.map(
-                  (c) => Container(
-                    margin: const EdgeInsets.only(bottom: 8),
+                Row(
+                  children: swapCards.map((c) {
+                    final selected = _activeSwapCard?.id == c.id;
+                    return Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: InkWell(
+                          onTap: () => setState(() => _activeSwapCard = c),
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? MercatoColors.gold.withOpacity(0.18)
+                                  : MercatoColors.bgCard,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: selected
+                                    ? MercatoColors.gold
+                                    : MercatoColors.borderSubtle,
+                                width: selected ? 2 : 1,
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                MercatoPlayerCard(
+                                  player: c.legendPlayer!,
+                                  width: 110,
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  selected ? 'اختر لاعب من الشريط تحت' : 'اضغط للتبديل',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: MercatoColors.gold,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                // Mandatory horizontal scrollable bar of ALL same-line players (Starters + Bench)
+                if (_activeSwapCard != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: MercatoColors.bgCard,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: MercatoColors.gold.withOpacity(0.6)),
+                      border: Border.all(color: MercatoColors.gold),
                     ),
-                    child: ListTile(
-                      leading: const Icon(Icons.star, color: MercatoColors.gold),
-                      title: Text(
-                        '${c.legendPlayer!.nameEn} (${c.legendPlayer!.ovr} ${c.legendPlayer!.position})',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: const Text('اضغط لتبديل لاعب في تشكيلتك قبل المحاكاة'),
-                      trailing: FilledButton(
-                        onPressed: () => _useLegend(c),
-                        child: const Text('استخدم'),
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'اختر اللاعب اللي هتبدله بـ ${_activeSwapCard!.legendPlayer!.nameEn} (الأساسي والاحتياطي في نفس الخط):',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: MercatoColors.gold,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 175,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: sameLineCandidates.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 10),
+                            itemBuilder: (context, idx) {
+                              final slot = sameLineCandidates[idx];
+                              final occ = slot.occupant!;
+                              return InkWell(
+                                onTap: () => _applyManualSwap(slot.id),
+                                borderRadius: BorderRadius.circular(12),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    MercatoPlayerCard(
+                                      player: occ.player,
+                                      width: 94,
+                                      overrideOvr: occ.effectiveOvr,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${slot.label} • ${slot.isStarter ? 'أساسي' : 'احتياطي'}',
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
+                ],
                 const SizedBox(height: 16),
               ],
               const Text(
@@ -232,7 +286,9 @@ class _PreMatchTacticsScreenState extends State<PreMatchTacticsScreen> {
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: selected ? MercatoColors.pitchGreen.withOpacity(0.22) : MercatoColors.bgCard,
+          color: selected
+              ? MercatoColors.pitchGreen.withOpacity(0.22)
+              : MercatoColors.bgCard,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: selected ? MercatoColors.pitchBright : MercatoColors.borderSubtle,

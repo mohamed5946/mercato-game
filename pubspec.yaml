@@ -22,10 +22,13 @@ flutter:
   uses-material-design: true
   assets:
     - assets/data/mercato_catalog.json
+    - assets/data/card_layout.json
+    - assets/images/auction/
     - assets/images/games/
     - assets/images/cards/
     - assets/images/banners/
     - assets/images/frames/
+    - assets/images/flags/
     - assets/images/clubs/
     - assets/images/managers/
     - assets/images/players/
