@@ -22,7 +22,7 @@ jobs:
         working-directory: packages/mercato_engine
         run: |
           dart pub get
-          dart analyze --no-fatal-infos
+          dart analyze
           dart test/run_tests.dart
           dart test/phase3_tests.dart
       - name: Flutter Cold Build analyze & tests
